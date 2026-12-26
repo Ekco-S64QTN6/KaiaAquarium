@@ -88,3 +88,14 @@ them at three sizes and fail if one never ends or leaves something behind.
 ```bash
 python3 -m unittest             # a minute or two
 ```
+
+## The trailer
+
+`tools/trailer.py` films the 61-second 4K trailer: twenty tanks with fixed seeds, cut on the beat of a
+tune played on the instruments of KAIA's login intro (`~/github/arch-config/kaia-desktop/intro`,
+or `KAIA_INTRO`), and the bubbles dance to it. It needs numpy, scipy, Pillow and ffmpeg.
+
+```bash
+python3 tools/trailer.py --sheet sheet.png all   # one frame of every shot, to look at first
+python3 tools/trailer.py --out trailer.mp4       # 3840x2160, 60 fps; several minutes
+```
