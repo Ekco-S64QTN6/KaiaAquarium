@@ -60,14 +60,16 @@ class Light:
 
 
 class Layout:
-    """Where everything is, for a screen of w by h. `panes` are the monitors it is spread over."""
+    """Where everything is, for a screen of w by h. `panes` are the monitors it is spread over.
 
-    def __init__(self, w: int, h: int, panes: int = 1):
-        self.w, self.h = w, h
+    The tank is the whole of it, unless `room` asks for the room around it too."""
+
+    def __init__(self, w: int, h: int, panes: int = 1, room: bool = False):
+        self.w, self.h, self.room = w, h, room
         self.panes = [(i * w // panes, (i + 1) * w // panes) for i in range(panes)]
         pane = w // panes
         roomy = h >= 34
-        side = 0 if pane < 100 or h < 30 else min(30, max(24, w // 12))
+        side = 0 if not room or pane < 100 or h < 30 else min(30, max(24, w // 12))
         self.left, self.right = side, side          # the room either side of the tank
         self.lid = 5 if h >= 46 else 3 if roomy else 1 if h >= 18 else 0
         self.stand = 4 if h >= 46 else 2 if roomy else 1
@@ -76,6 +78,9 @@ class Layout:
         self.surface = self.top + (2 if roomy else 1)
         self.bottom = h - self.stand - 1            # the row of the bottom rim
         self.hud = h - 1
+        if not room:
+            self.lid = self.stand = self.x0 = self.top = self.surface = 0
+            self.x1, self.bottom = w, h
         depth = self.bottom - self.surface
         self.sand = max(2, min(6, depth // 7))
         self.water = (self.x0, self.surface, self.x1, self.bottom)   # clip for what swims
@@ -371,8 +376,12 @@ class Tank:
         line = lay.surface + int(round(self.level))
         X = np.arange(x0, x1)
         w = np.sin(X * .19 + t * 1.3) + .7 * np.sin(X * .083 - t * .9) + .4 * np.sin(X * .41 + t * 2.1)
-        air = P.scale(P.BG, 1.6) + L.top * .16
-        c.bg[y0:line, x0:x1] = air
+        c.bg[y0:line, x0:x1] = P.scale(P.BG, 1.6) + L.top * (.16 if lay.room else .5)
+        if not lay.room and line == y0:                        # full to the top: only the light, moving
+            rows = np.arange(min(7, y1 - y0))[:, None]
+            glow = np.exp(-rows / 2.6) * np.clip(.45 + .3 * np.sin(X * .19 + t * 1.3 - rows * .5) + .25 * np.sin(X * .083 - t * .9), 0, 1)
+            c.bg[y0:y0 + len(rows), x0:x1] *= 1 + .34 * glow[..., None]
+            return
         if line < y1:
             glint = np.clip(.5 + w * .35, .15, 1.25)[:, None]
             c.fg[line, x0:x1] = (np.float32(P.rgb("bff5ea")) * L.tint) * glint
@@ -411,12 +420,12 @@ class Tank:
         lay, k = self.lay, self.light.tint
         x0, x1, y0, y1 = lay.x0, lay.x1, lay.top, lay.bottom
         rim, line = np.float32(P.PANEL) * .8, np.float32(P.CYANSOFT) * (.25 + .5 * k)
-        for y in ((y0 - 1, y1) if y0 > 0 else (y1,)):
+        for y in () if not lay.room else (y0 - 1, y1) if y0 > 0 else (y1,):
             c.bg[y, x0 - 1 if x0 else 0:x1 + 1] = rim
             c.ch[y, x0 - 1 if x0 else 0:x1 + 1] = ord("═")
             c.fg[y, x0 - 1 if x0 else 0:x1 + 1] = line * .55
         for x in (x0 - 1, x1):
-            if 0 <= x < c.w:
+            if lay.room and 0 <= x < c.w:
                 c.ch[y0:y1, x], c.fg[y0:y1, x], c.bg[y0:y1, x] = ord("║"), line * .5, rim
                 for y, a in ((y0 - 1, "╔╗"), (y1, "╚╝")):
                     if y >= 0:

@@ -16,7 +16,7 @@ def every():
 
 class Drawings(unittest.TestCase):
     def test_there_are_drawings(self):
-        self.assertGreater(len(list(every())), 60)
+        self.assertGreater(len(list(every())), 50)
 
     def test_cells_are_inside_and_have_colours(self):
         for name, s in every():
@@ -29,7 +29,7 @@ class Drawings(unittest.TestCase):
         for name, s in every():
             with self.subTest(name):
                 f = object.__new__(S.Sprite)
-                for a in ("w", "h", "dx", "dy", "ch", "fg", "fill", "glow", "filled"):
+                for a in ("w", "h", "dx", "dy", "ch", "fg", "fill", "glow", "filled", "solid"):
                     setattr(f, a, getattr(s.flip(), a))
                 f._flip = None
                 back = f.flip()

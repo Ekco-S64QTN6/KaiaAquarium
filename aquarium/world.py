@@ -11,6 +11,7 @@ from . import palette as P
 from . import sprites as S
 from . import voice
 from .eggs import Director
+from .fishes import shelf
 from .life import Bubbles, Fish, Flake, Loach, School, Shrimp, Snail
 from .room import Machine, Room
 from .tank import Layout, Light, Tank
@@ -64,13 +65,13 @@ class Actor:
 
 class World:
     def __init__(self, w: int, h: int, panes: int = 1, seed=None, phase=None, day=1200.0, fish=True, book=None,
-                 now=time.localtime, load=None):
+                 now=time.localtime, load=None, room=False):
         self.now = now
         n = now()
         self.season = season(n)
         self.rng = random.Random(seed)
         self.nprng = np.random.default_rng(self.rng.randrange(1 << 30))
-        self.lay = Layout(w, h, panes)
+        self.lay = Layout(w, h, panes, room)
         if phase is None:
             phase = (n.tm_hour * 60 + n.tm_min) / 1440
         self.light = Light(phase, day)
@@ -126,6 +127,7 @@ class World:
             return
         lay = self.lay
         deep = lay.bottom - lay.surface
+        self.kinds = kinds = shelf(min(1.15, max(.5, deep / 34)))
         for i, (a, b) in enumerate(lay.panes):
             wide = min(b, lay.x1) - max(a, lay.x0)
             pane = (max(a, lay.x0), min(b, lay.x1))
@@ -135,25 +137,28 @@ class World:
                 self.schools.append(School(self, S.EMBER, max(5, wide // 13), pane, 6.5, (.45, .95), .8))
             if wide >= 100 and i % 2 == 0:
                 self.schools.append(School(self, S.FRY, 9, pane, 5.5, (.02, .3), .6))
-            if deep >= 22 and wide >= 90:
-                self.fish.append(Fish(self, "angel", S.ANGEL, 2.6, (.1, .7), 1, 1.4, pane))
+            r, big = self.rng, deep >= 26 and wide >= 100
+            new = lambda name, k, speed, band, z=1, flap=.5: self.fish.append(
+                Fish(self, name, kinds[name][k % len(kinds[name])], speed, band, z, flap, pane))
+            if big:
+                new("angel", i, 2.2, (.1, .7), 1, .4)
                 if i == 0:
-                    self.fish.append(Fish(self, "angel", S.ANGEL, 2.4, (.15, .75), 0, 1.4, pane))
-                    self.fish.append(Fish(self, "betta", S.BETTA, 2.2, (.05, .5), 1, 1.8, pane))
+                    new("angel", 1, 2.0, (.3, .9), 1, .4)
+                new("betta" if i % 2 == 0 else "angel", i if i % 2 == 0 else i + 1, 1.9, (.05, .5), 0, .4)
             if deep >= 14:
+                first = r.randrange(2)
                 for k in range(2 if wide >= 100 else 1):
-                    self.fish.append(Fish(self, "gourami", S.GOURAMI, 3.0, (.2, .7), k, 2.2, pane))
+                    new("gourami", first + k, 2.6, (.2, .75), 1 - k, .6)
                 if i == len(lay.panes) - 1:
-                    self.fish.append(Fish(self, "puffer", S.PUFFER, 2.6, (.3, .9), 1, 3.0, pane))
+                    new("puffer", 0, 2.4, (.3, .9), 1, .9)
             if deep >= 10:
-                for _ in range(max(1, min(3, wide // 45))):
-                    self.fish.append(Fish(self, "cory", S.CORY, 4.0, (.97, 1), 1, 2.6, pane))
+                for k in range(max(1, min(2, wide // 60))):
+                    new("cory", i + k, 3.6, (.97, 1), 1, .8)
             span = max(1, wide - 20)
-            for _ in range(max(1, min(4, wide // 40))):
+            if i == 0:                                     # one of each to a screen is plenty: the fish are the show
                 self.loaches.append(Loach(self, pane[0] + 10 + self.rng.random() * span))
-            for _ in range(max(1, min(6, wide // 24))):
-                self.shrimp.append(Shrimp(self, pane[0] + 8 + self.rng.random() * span))
-        self.snails = [Snail(self) for _ in range(max(1, min(4, lay.w // 90)))]
+            self.shrimp.append(Shrimp(self, pane[0] + 8 + self.rng.random() * span))
+        self.snails = [Snail(self) for _ in range(max(1, min(2, lay.w // 90)))]
 
     @property
     def neons(self):
@@ -342,9 +347,10 @@ class World:
         if self.roll:
             self._turn(c)
         tank.draw_glass(c)
-        self.room.draw(c)
-        self._actors(c, "room")
-        self._hud(c)
+        if lay.room:
+            self.room.draw(c)
+            self._actors(c, "room")
+            self._hud(c)
 
     def _actors(self, c, z):
         for a in self.actors:

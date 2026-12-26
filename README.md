@@ -27,8 +27,9 @@ monitors it is one tank, 384 by 54 characters: fish swim from one screen to the 
 
 It needs Python 3.12 or newer, numpy and a terminal with 24-bit colour. `--play` opens kitty;
 `--still` and `--clip` need Pillow and ffmpeg. The drawings were made for Maple Mono NF, and any
-monospaced font will do. 80 by 24 is enough for a small tank; the room around it (the window,
-the desk, Pixel) appears from about 150 columns.
+monospaced font will do. 80 by 24 is enough for a small tank. The tank is the whole screen;
+`--room` draws the room around it too (her window, the desk, Pixel, and what she says), from
+about 150 columns.
 
 | Key | |
 |:--|:--|
@@ -36,20 +37,19 @@ the desk, Pixel) appears from about 150 columns.
 | `l` | on to the next light: moonlight, sunrise, daylight, sunset |
 | `t` | tap the glass |
 | `b` | bubbles |
-| `p` | send Pixel out on his rounds |
 | `e` | something from the list |
 | `0` | with or without fish |
 | `g` | the logbook |
-| `n` | hide the words at the bottom |
 | `:` | type something |
 | `q` | leave |
 
-The mouse works too: the water, the surface, the computer, the chest, the snails, the cat.
+The mouse works too: the water, the top edge, the computer, the chest, the snails. With
+`--room`, `p` sends Pixel out on his rounds and `n` hides the words.
 
 ## What happens in it
 
 A day in the tank takes 20 minutes and starts at the hour it is (`--clock` keeps real time).
-The shoals school, the loaches dig, the shrimp and snails clean, the plants pearl by day, and
+The shoals school, the big ones cruise, a loach digs, the snails clean, the plants pearl by day, and
 the 486 on the sand runs whatever it feels like. The pump works as hard as this computer does,
 and when music is playing the air stones dance to it (through `cava`, if it is installed).
 
@@ -59,11 +59,10 @@ logbook, `~/.local/state/kaia-aquarium/logbook.json`. `--spoilers` lists them al
 
 ## As the screensaver
 
-`~/github/arch-config/kaia-desktop` starts it when the desktop has been idle for ten minutes,
-taking turns with KAIA // MAZE. `KAIA_SAVER` in `kaia-maze.service` says which: `turns`,
-`aquarium` or `maze`. There, any key, click or movement of the mouse ends it.
+`~/github/arch-config/kaia-desktop` starts it when the desktop has been idle for ten minutes
+(`KAIA_SAVER` in `kaia-maze.service` chooses between it and KAIA // MAZE). There, any key, click or movement of the mouse ends it.
 
-It uses about a sixth of one CPU core over two monitors, and next to nothing of the GPU.
+It uses about a fifth of one CPU core over two monitors, and next to nothing of the GPU.
 
 ## How it is put together
 
@@ -74,7 +73,8 @@ It uses about a sixth of one CPU core over two monitors, and next to nothing of 
 | `aquarium/tank.py` | the light, the layout for any size, the plants, the city, the sand |
 | `aquarium/life.py` | shoals, fish, loaches, shrimp, snails, bubbles |
 | `aquarium/room.py` | what is around the tank: the neon, the desk, Pixel, the 486's screen |
-| `aquarium/sprites.py` | the drawings |
+| `aquarium/fishes.py` | the bigger fish, drawn from their shapes: every cell takes the character nearest to what is in it (`glyphs.py`, from `tools/make_glyphs.py`) |
+| `aquarium/sprites.py` | the typed drawings |
 | `aquarium/eggs.py` | the surprises, the director that picks them, the logbook |
 | `aquarium/voice.py` | what she says |
 | `aquarium/music.py` | what is playing, from cava |
@@ -86,5 +86,5 @@ it needs, `yield`s once a frame, and puts everything back at the end. The tests 
 them at three sizes and fail if one never ends or leaves something behind.
 
 ```bash
-python3 -m unittest             # about half a minute
+python3 -m unittest             # a minute or two
 ```

@@ -18,13 +18,12 @@ from .world import World
 
 HERE = Path(__file__).resolve().parent
 HELP = ["KAIA // AQUARIUM", "",
-        "space  feed them          t  tap the glass", "l      on to the next     p  send pixel out",
-        "       light              b  bubbles", "e      a surprise         g  the logbook",
-        "0      no fish, as at     n  hide the words", "       home               q  leave", "",
-        ":      type something     click things"]
+        "space  feed them          t  tap the glass", "l      on to the next     b  bubbles",
+        "       light              g  the logbook", "e      a surprise         q  leave",
+        "0      no fish, as at     :  type something", "       home                  click things"]
 KONAMI = ["up", "up", "down", "down", "left", "right", "left", "right", "b", "a"]
 ALIAS = {"kaia": "signature", "pixel": "rounds", "disco": "afterhours", "party": "afterhours", "flip": "octahedron", "feed": "feeding",
-         "penguin": "tux", "linux": "tux", "sub": "astra", "loach": "pile", "shark": "fin", "moo": "cow", "fortune": "wanda", "love": "heart",
+         "penguin": "tux", "linux": "tux", "sub": "astra", "shark": "fin", "moo": "cow", "fortune": "wanda", "love": "heart",
          "cat": "eyes", "neo": "matrix", "dvd": "corner", "space": "invader", "fish": "bigfish", "radio": "numbers",
          "core": "segfault", "tcp": "handshake", "snail": "race", "dragon": "knight", "ufo": "abduction", "water": "algae"}
 REPLIES = {"sudo": "you're not in the sudoers file. pixel has been told.", "rm": "no.", "vim": "you're already in it. you can't leave.",
@@ -83,7 +82,7 @@ class App:
 
     def build(self, w, h):
         a = self.a
-        self.w = World(w, h, self.panes(w, h), self.seed, self.phase, 86400 if a.clock else a.day * 60, self.fish, self.book, load=loadavg())
+        self.w = World(w, h, self.panes(w, h), self.seed, self.phase, 86400 if a.clock else a.day * 60, self.fish, self.book, load=loadavg(), room=a.room)
         self.c, self.painter = Canvas(w, h), Painter()
         for e in a.egg or ():
             self.w.eggs.start(e)
@@ -164,7 +163,7 @@ class App:
         self.history = (self.history + [k])[-10:]
         if self.history == KONAMI:
             self.history = []
-            w.say("up up down down. of course.")
+            self.tell("up up down down. of course.")
             w.eggs.start("afterhours") if w.big and not w.eggs.on_stage() else w.eggs.surprise()
             return True
         if self.panel and k in ("esc", "q", "?", "h", "g"):
@@ -178,8 +177,8 @@ class App:
             w.light.jump()
         elif k == "t":
             w.tap(w.rng.uniform(w.lay.x0 + 10, w.lay.x1 - 10), w.rng.uniform(w.lay.surface + 4, w.lay.bottom - 8))
-        elif k == "p":
-            w.eggs.start("rounds") if w.lay.w >= 100 and w.lay.h >= 34 and not w.room.pixel.away else w.say("pixel is busy.")
+        elif k == "p" and w.lay.room:
+            self.tell("pixel is busy.") if not EGGS["rounds"].when(w) else w.eggs.start("rounds")
         elif k == "b":
             w.burst(w.rng.uniform(w.lay.x0 + 10, w.lay.x1 - 10), w.lay.bottom - w.lay.sand - 1, 40, 5)
         elif k == "e":
@@ -187,16 +186,24 @@ class App:
         elif k == "0":
             self.fish, self.phase = not self.fish, w.light.phase
             self.build(w.lay.w, w.lay.h)
-            self.w.say("as it actually is." if not self.fish else "and back to wishful thinking.")
+            self.tell("as it actually is." if not self.fish else "and back to wishful thinking.")
         elif k == "g":
             self.panel = "log"
         elif k in ("?", "h"):
             self.panel = "help"
-        elif k == "n":
+        elif k == "n" and w.lay.room:
             self.quiet = not self.quiet
         elif k == ":":
             self.typing = ""
         return True
+
+    def tell(self, words):
+        """An answer to whoever is typing."""
+        w = self.w
+        if w.lay.room:
+            w.say(words)
+        else:
+            w.pop((w.lay.w - len(words)) // 2 - 2, w.lay.bottom - 5, [words], 4, P.GREEN)
 
     def command(self, s: str) -> bool:
         w = self.w
@@ -211,15 +218,15 @@ class App:
         elif word == "help":
             self.panel = "help"
         elif word in REPLIES:
-            w.say(REPLIES[word])
+            self.tell(REPLIES[word])
         elif id in EGGS:
             e = EGGS[id]
             if (e.stage and w.eggs.on_stage()) or (e.when and not e.when(w) and id != "feeding") or (not w.stocked and not e.dry):
-                w.say("not right now.")
+                self.tell("not right now.")
             else:
                 w.eggs.start(id)
         else:
-            w.say(f"{word}: command not found. fish: also not found.")
+            self.tell(f"{word}: command not found. fish: also not found.")
         return True
 
     def click(self, x, y):
@@ -228,10 +235,10 @@ class App:
         inside = lambda at, wide, high: at and at[0] <= x < at[0] + wide and at[1] <= y < at[1] + high
         if self.panel:
             self.panel = None
-        elif x >= lay.x1 + 2 and y > lay.bottom - 14:
+        elif lay.room and x >= lay.x1 + 2 and y > lay.bottom - 14:
             w.room.pixel.mode, w.room.pixel.until = "sit", w.t + 30
             w.room.pixel.mrrp(w.rng.choice(("MRRP", "prrrr", "*slow blink*")))
-        elif x < lay.x0 - 2:
+        elif lay.room and x < lay.x0 - 2:
             w.eggs.start("sign")
         elif lay.x0 <= x < lay.x1 and y <= lay.surface + 1:
             w.feed(x)
@@ -247,7 +254,7 @@ class App:
     def over(self, c):
         """Help, the logbook and the prompt, over the picture."""
         y = c.h - 1
-        if self.quiet and self.typing is None:
+        if self.quiet and self.typing is None and self.w.lay.room:
             c.ch[y], c.bg[y] = 32, c.bg[max(0, y - 1)]
         if self.typing is not None:
             c.text(0, y, (":" + self.typing + ("█" if self.w.t % 1 < .55 else " ")).ljust(c.w), P.GREEN, P.scale(P.PANEL, .9))
@@ -311,6 +318,7 @@ def main(argv=None) -> int:
     ap.add_argument("--play", action="store_true", help="over the whole desktop, as the screensaver: any key ends it")
     ap.add_argument("--saver", action="store_true", help="in this terminal, but any key ends it")
     ap.add_argument("--empty", action="store_true", help="no fish, as it is at home")
+    ap.add_argument("--room", action="store_true", help="with the room around it: her window, Pixel, and what she says")
     ap.add_argument("--day", type=float, default=20, metavar="MIN", help="minutes a day in the tank takes (20)")
     ap.add_argument("--clock", action="store_true", help="the tank keeps real time instead")
     ap.add_argument("--phase", type=float, help="the hour it starts at, 0 to 1 (now)")

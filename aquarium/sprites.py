@@ -23,16 +23,12 @@ KEYS = {
     "n": (P.rgb("a9744c"), .3, False), "N": (P.rgb("6f4a33"), .34, False), "e": (P.WHITE, .1, True),
     "t": (P.TEXT, .16, False), "l": (P.LINE, .5, False), "f": (P.rgb("3d6b63"), .3, False),
     "x": (P.rgb("0b1c1d"), 1.0, False),
-    # stripes, spots and eyes, on a body of some colour
-    "1": (P.rgb("4a3a22"), (104.0, 88.0, 54.0), False), "2": (P.WHITE, (104.0, 88.0, 54.0), True),
-    "3": (P.rgb("5a6b62"), (92.0, 100.0, 92.0), False), "4": (P.WHITE, (92.0, 100.0, 92.0), True),
-    "5": (P.rgb("33502a"), (92.0, 104.0, 46.0), False), "6": (P.WHITE, (92.0, 104.0, 46.0), True),
 }
 
 
 class Sprite:
     """A drawing as arrays of cells."""
-    __slots__ = ("w", "h", "dx", "dy", "ch", "fg", "fill", "glow", "filled", "_flip")
+    __slots__ = ("w", "h", "dx", "dy", "ch", "fg", "fill", "glow", "filled", "solid", "_flip")
 
     def __init__(self, art, mask=None, default="t", filled=True, keys=None, solid=False):
         rows = art.strip("\n").split("\n") if isinstance(art, str) else art
@@ -64,12 +60,13 @@ class Sprite:
             B = np.where(inside[self.dy, self.dx][:, None], np.array(B), np.nan)
         self.ch, self.fg = np.array(C, np.uint32), np.array(F, np.float32)
         self.fill, self.glow, self.filled = np.array(B, np.float32), np.array(G), filled
+        self.solid = None                      # how much of each fill covers what is behind, if not all of it
         self._flip = None
 
     def flip(self) -> "Sprite":
         if self._flip is None:
             s = object.__new__(Sprite)
-            s.w, s.h, s.dy, s.fg, s.fill, s.glow, s.filled = self.w, self.h, self.dy, self.fg, self.fill, self.glow, self.filled
+            s.w, s.h, s.dy, s.fg, s.fill, s.glow, s.filled, s.solid = self.w, self.h, self.dy, self.fg, self.fill, self.glow, self.filled, self.solid
             s.dx = self.w - 1 - self.dx
             s.ch = np.array([ord(chr(c).translate(_MIRROR)) for c in self.ch], np.uint32)
             s._flip = self
@@ -78,7 +75,7 @@ class Sprite:
 
     def tinted(self, colour, amount=1.0) -> "Sprite":
         s = object.__new__(Sprite)
-        for a in ("w", "h", "dx", "dy", "ch", "glow", "filled"):
+        for a in ("w", "h", "dx", "dy", "ch", "glow", "filled", "solid"):
             setattr(s, a, getattr(self, a))
         c = np.asarray(colour, np.float32)
         lum = self.fg.mean(1, keepdims=True) / 200
@@ -97,177 +94,17 @@ NEON = frames((">=={°>", "rRCCes"), ("-=={°>", "rRCCes"), filled=False)
 EMBER = frames((">{{o>", "ooaea"), ("-{{o>", "ooaea"), filled=False)
 FRY = frames((">°", "ds"), ("-°", "ds"), filled=False)
 
-# ---------------------------------------------------------------- the ones on the shortlist
-ANGEL = frames((r"""
-         _,/|
-      ,-' : /
-     /  : :(
- \-.'  :  : `-.
-  } |  :  :  o \
- /-'.  :  : _.-'
-     \  : :(
-      `-. : \
-         `'\|
-""", """
-         yydd
-      yyy 1 y
-     y  1 1y
- dddy  1  1 yyy
-  d y  1  1  2 y
- dddy  1  1 yyyy
-     y  1 1y
-      yyy 1 y
-         yydd
-"""), (r"""
-         _,/|
-      ,-' : /
-     /  : :(
- |-.'  :  : `-.
-  } |  :  :  o \
- |-'.  :  : _.-'
-     \  : :(
-      `-. : \
-         `'\|
-""", """
-         yydd
-      yyy 1 y
-     y  1 1y
- dddy  1  1 yyy
-  d y  1  1  2 y
- dddy  1  1 yyyy
-     y  1 1y
-      yyy 1 y
-         yydd
-"""))
-
-BETTA = frames((r"""
-      _.-~~~~-._
-  _.-~ ~  ~  ~  `-.____
- (  ~  ~ ~  ~ ~ ~  |  o`.
-(  ~ ~  ~  ~ ~  ~  =     >
- (_  ~ ~  ~  ~ ~ __|___,'
-   `~-._ ~ ~ _.-' `\\
-        `~~~'
-""", """
-      PPPPPPPPPP
-  ppPP P  P  P  PPbbbbb
- p  P  P P  P P P  b  ebb
-p  P P  P  P P  P  m     b
- pp  P P  P  P P bbbbbbbb
-   ppppp P P ppppp mm
-        ppppp
-"""), (r"""
-       _.-~~~-._
-  _.-~~  ~  ~   `-.____
- (~  ~  ~ ~  ~ ~   |  o`.
- (  ~  ~  ~ ~  ~   =     >
-(__~  ~  ~  ~ ~  __|___,'
-   `-~._ ~  ~_.-' `//
-        `~~~'
-""", """
-       PPPPPPPPP
-  ppPPP  P  P   PPbbbbb
- pP  P  P P  P P   b  ebb
- p  P  P  P P  P   m     b
-pppP  P  P  P P  bbbbbbbb
-   pppppp P  ppppp mm
-        ppppp
-"""))
-
-GOURAMI = frames((r"""
-     _,.--._
-|\ ,'  :  : `-.
-| X  :  :  :  o`>
-|/ `._ :  : _.-'
-      `-\-'`
-         `-.
-""", """
-     oooaaaa
-oo o  a  a aaa
-o o  a  a  a  eaa
-oo ooo a  a aaaa
-      ooooo
-         dd
-"""), (r"""
-     _,.--._
-\\ ,'  :  : `-.
- |X  :  :  :  o`>
-// `._ :  : _.-'
-      `-/-'`
-        `-.
-""", """
-     oooaaaa
-oo o  a  a aaa
- oo  a  a  a  eaa
-oo ooo a  a aaaa
-      ooooo
-        dd
-"""))
-
-CORY = frames((r"""
-    /|__
-|\_/:::¤`o.
-|/ `----'"=
-""", """
-    ddss
-sssd333ss4w
-ss sssssddd
-"""), (r"""
-    /|__
-\\_/:::¤`o.
-//¤`----'"-
-""", """
-    ddss
-sssd333ss4w
-ss sssssddd
-"""))
-
-PUFFER = frames((r"""
-  _.--._
->(: :¤O `>
-  `-..-'
-""", """
-  yygggy
-yy5 5y6 yy
-  wwwwww
-"""), (r"""
-  _.--._
--(: :¤O `>
-  `-..-'
-""", """
-  yygggy
-yy5 5y6 yy
-  wwwwww
-"""))
-PUFFED = Sprite(r"""
-  \ ' | ' /
- . .-----. .
-- /: : : ¤\ -
->(: : : O¤ >=
-- \ : : ¤¤/ -
- ' `-----' '
-  / , | , \
-""", """
-  y y y y y
- y yyyyyyy y
-y y5 5 5 yy y
-yy5 5 5 6yyyy
-y w 5 5 wwy y
- w wwwwwww w
-  w w w w w
-""")
-
 SHRIMP = frames((r"""
  _.-=~°-~
 '`///|`
 """, """
- rRRRRerr
+ rrrrrwrr
 rrrrrrr
 """), (r"""
  _.-=~°~-
 `'|\\/`
 """, """
- rRRRRerr
+ rrrrrwrr
 rrrrrrr
 """), filled=False)
 SNAIL = Sprite("_(@)_\"", "nnannn", filled=False)

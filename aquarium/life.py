@@ -83,6 +83,10 @@ class School:
             s = (self.p - (x, y)) * (1, 2)
             far = np.hypot(s[:, 0], s[:, 1]) + .1
             a += s / far[:, None] * (np.clip(r - far, 0, None) * force)[:, None]
+        for f in w.fish:                            # round the big ones, over or under
+            s = (self.p - (f.x, f.y)) / (f.wide / 2 + 6, f.h / 2 + 2)
+            far = np.hypot(s[:, 0], s[:, 1]) + .05
+            a += s / far[:, None] * (np.clip(1.15 - far, 0, None))[:, None] * (26, 44)
         if w.food:
             f = np.array([(b.x, b.y) for b in w.food])
             s = (f[None] - self.p[:, None]) * (1, 2)
@@ -122,8 +126,9 @@ class School:
 class Fish:
     """One that goes about on its own."""
 
-    def __init__(self, w, name, frames, speed=3.2, band=(.2, .75), z=1, flap=2.2, pane=None):
-        self.w, self.name, self.frames, self.speed, self.band, self.z, self.flap = w, name, frames, speed, band, z, flap
+    def __init__(self, w, name, kind, speed=3.2, band=(.2, .75), z=1, flap=.5, pane=None):
+        self.w, self.name, self.kind, self.speed, self.band, self.z, self.flap = w, name, kind, speed, band, z, flap
+        self.h, self.wide = kind.h - 2, kind.w - 2
         r, lay = w.rng, w.lay
         a, b = pane or (lay.x0, lay.x1)
         self.x, self.y = r.uniform(max(a, lay.x0) + 12, max(a + 13, min(b, lay.x1) - 12)), 0.0
@@ -131,14 +136,14 @@ class Fish:
         self.vx, self.vy = r.choice((-1, 1)) * speed, 0.0
         self.face = 1 if self.vx > 0 else -1
         self.goal, self.until, self.phase = (self.x, self.y), 0.0, r.random() * 9
-        self.h, self.wide = frames[0].h, frames[0].w
-        self.costume = None          # frames worn for a while instead of its own
+        self.turn = float(self.face)  # 1 facing right, -1 left, between them on its way round
+        self.costume = None          # another kind it looks like for a while
         self.held = None             # (x, y): told where to be
         self.gone = False
 
     def _level(self):
         lay = self.w.lay
-        lo, hi = lay.surface + 1 + self.frames[0].h / 2, lay.bottom - lay.sand - self.frames[0].h / 2 + .5
+        lo, hi = lay.surface + 1 + self.h / 2, lay.bottom - lay.sand - self.h / 2 + .5
         return lo + max(0, hi - lo) * self.w.rng.uniform(*self.band)
 
     def step(self, dt):
@@ -170,6 +175,15 @@ class Fish:
             if far < rad:
                 want += sx / far * (rad - far) * force * .5
                 self.vy += sy / far * (rad - far) * force * dt * .5
+        if not self.held and self.costume is None:
+            for f in w.fish:                               # room for the others
+                if f is not self:
+                    ax, ay = self.x - f.x, self.y - f.y
+                    nx, ny = (self.wide + f.wide) / 2 + 3, (self.h + f.h) / 2 + 1
+                    if abs(ax) < nx and abs(ay) < ny:
+                        k = min(1 - abs(ax) / nx, 1 - abs(ay) / ny)
+                        want += math.copysign(k * 3, ax)
+                        self.vy += math.copysign(k * 5, ay) * dt
         self.vx += (want - self.vx) * min(1, dt * (1.4 + hurry))
         self.vy += (max(-lim * .4, min(lim * .4, dy * .5)) - self.vy) * min(1, dt * 1.5)
         self.x += self.vx * dt
@@ -179,23 +193,26 @@ class Fish:
         self.y = min(max(self.y, lay.surface + w.tank.level + self.h / 2 + .6), lay.bottom - lay.sand + 1 - self.h / 2)
         if abs(self.vx) > .45:
             self.face = 1 if self.vx > 0 else -1
-        self.phase += dt * (self.flap + abs(self.vx) * .28)
+        self.turn += max(-dt * 2.6, min(dt * 2.6, self.face - self.turn))
+        self.phase += dt * (self.flap + min(3, abs(self.vx)) * .16)
         if r.random() < dt * .02:
             w.bubble(self.x + self.face * self.wide / 2, self.y)
 
     def draw(self, c):
         w = self.w
-        f = self.costume or self.frames
-        f = f[int(self.phase) % len(f)]
-        if self.face * w.backwards < 0:
-            f = f.flip()
-        c.stamp(f, self.x - f.w / 2, self.y - f.h / 2, w.light.tint, w.lay.water, w.others, .9)
-        if w.hats and w.others > .9:
+        k = self.costume or self.kind
+        way = math.copysign(max(.2, round(abs(self.turn) * 5) / 5), self.turn) * w.backwards
+        # half a cell at a time, both ways
+        X, Y = round((self.x - k.w / 2) * 2), round((self.y - k.h / 2) * 2)
+        f = k.picture(self.phase, way, X % 2 * 2, Y % 2 * 4)
+        x, y = X // 2, Y // 2
+        c.stamp(f, x, y, np.maximum(w.light.tint, .5), w.lay.water, w.others)
+        if w.hats and w.others > .9 and abs(way) > .5:
             # Santa hats, in season
-            col = int(f.w * (.5 + .24 * self.face * w.backwards))
-            top = f.dy[np.abs(f.dx - col) <= 1].min()
-            x, y = round(self.x - f.w / 2) + col, round(self.y - f.h / 2) + top - 1
-            c.text(x - 1, y, "o/\\" if self.face > 0 else "/\\o", P.RED, clip=w.lay.water)
+            col = round(k.w / 2 + (k.mid - k.hat) * k.length / 4 * way)
+            near = np.abs(f.dx - col) <= 1
+            if near.any():
+                c.text(x + col - 1, y + f.dy[near].min() - 1, "o/\\" if way > 0 else "/\\o", P.RED, clip=w.lay.water)
 
 
 class Loach:
@@ -218,7 +235,7 @@ class Loach:
         k = r.random()
         if k < (.55 if w.light.night else .22):
             self.mode, self.until = "crawl", w.t + r.uniform(4, 12)
-        elif k < (.7 if w.light.night else .3):
+        elif k < .04:
             self.mode, self.until = "dance", w.t + r.uniform(3, 6)       # up the glass, for no reason
         else:
             self.mode, self.until = "rest", w.t + r.uniform(3, 16)
@@ -230,7 +247,7 @@ class Loach:
         self.phase += dt * 6
         if w.t > self.until and not self.held:
             self._think()
-        speed = {"crawl": 7.0, "dance": 9.0, "rest": 0.0}[self.mode]
+        speed = {"crawl": 4.0, "dance": 7.0, "rest": 0.0}[self.mode]
         for x, y, r, force in w.scares:
             if abs(self.x - x) < r and abs(self.y - y) * 2 < r:
                 self.dir, speed, self.mode, self.until = (1 if self.x > x else -1), 15.0, "crawl", w.t + 1.5
@@ -265,7 +282,7 @@ class Loach:
         w = self.w
         pts = list(self.trail)[::2][:self.LONG]
         xs, ys = [round(p[0]) for p in pts], [round(p[1]) for p in pts]
-        k = np.float32(w.light.tint)
+        k = np.float32(w.light.tint) * .72
         clip = w.lay.water
         for i in range(len(pts) - 1, 0, -1):
             dy, dx = ys[i - 1] - ys[i], xs[i - 1] - xs[i]
@@ -318,7 +335,7 @@ class Shrimp:
 
     def draw(self, c):
         f = S.SHRIMP[int(self.phase) % 2]
-        c.stamp(f if self.face * self.w.backwards > 0 else f.flip(), self.x - f.w / 2, self.y, self.w.light.tint, self.w.lay.water)
+        c.stamp(f if self.face * self.w.backwards > 0 else f.flip(), self.x - f.w / 2, self.y, self.w.light.tint * (1 if self.held else .7), self.w.lay.water)
 
 
 class Snail:

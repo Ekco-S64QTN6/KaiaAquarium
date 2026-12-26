@@ -14,6 +14,7 @@ from aquarium.world import World
 # an ordinary afternoon: some surprises keep appointments, and would start by themselves
 PLAIN = time.struct_time((2026, 6, 10, 15, 20, 30, 2, 161, 1))
 SIZES = {(192, 54): 1, (384, 54): 2, (80, 24): 1}
+ROOM = (200, 56)                     # with the room round it
 
 
 def make(w, h, panes=1, phase=.5, **kw):
@@ -25,7 +26,7 @@ def make(w, h, panes=1, phase=.5, **kw):
 def play(job):
     """What went wrong with one egg at one size, or None."""
     id, (w, h) = job
-    world, c, e = make(w, h, SIZES[w, h]), Canvas(w, h), EGGS[id]
+    world, c, e = make(w, h, SIZES.get((w, h), 1), room=(w, h) == ROOM), Canvas(w, h), EGGS[id]
     for _ in range(30):
         world.step(.1)
     if e.when and not e.when(world):
@@ -44,7 +45,7 @@ def play(job):
     for _ in range(30):                       # a ripple may still be going
         world.step(.1)
         world.draw(c)
-    left = {k: v for k, v in dict(overlays=len(world.overlays), shadows=len(world.shadows), hidden=world.hidden, roll=world.roll,
+    left = {k: v for k, v in dict(overlays=len(world.overlays), shadows=len(world.shadows), hidden=world.hidden, roll=world.roll, drained=world.tank.level,
                                   away=world.room.pixel.away, dimmed=world.others != 1,
                                   seats=any(s.seats is not None for s in world.schools),
                                   gone=(len(world.fish), len(world.schools)) != before).items() if v}
@@ -62,6 +63,9 @@ class Surprises(unittest.TestCase):
 
     def test_all_on_two_monitors(self):
         self.each((384, 54))
+
+    def test_all_with_the_room(self):
+        self.each(ROOM)
 
     def test_all_in_a_small_terminal(self):
         self.each((80, 24))

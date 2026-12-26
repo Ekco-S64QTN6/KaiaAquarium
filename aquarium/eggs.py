@@ -13,6 +13,8 @@ import numpy as np
 
 from . import palette as P
 from . import sprites as S
+from .fishes import KOI, PHASES, gourami, koi
+from .life import Shrimp
 from . import voice
 
 EGGS: dict[str, "Egg"] = {}
@@ -220,6 +222,23 @@ def formation(w, shape, secs=9.0, py=2, move=None, px=None):
     s.until = 0
 
 
+def ebb(w, rows=4):
+    """A full tank has no waterline to float on: let some out. Gives the row it is at."""
+    T = w.tank
+    if w.lay.room:
+        return w.lay.surface
+    while T.level < rows:
+        T.level = min(rows, T.level + w.dt * 3)
+        yield
+    return w.lay.surface + rows
+
+
+def refill(w):
+    while w.tank.level > 0:
+        w.tank.level = max(0.0, w.tank.level - w.dt * 3)
+        yield
+
+
 def can_form(shape_n):
     return lambda w: w.big and w.neons is not None and len(w.neons) >= shape_n and w.neons.seats is None
 
@@ -300,10 +319,19 @@ def xmas(w):
     w.overlays.remove(snow)
 
 
-@egg("newyear", "Outside, for once", "once a year, through the blinds", on=lambda n: ((n.tm_mon, n.tm_mday) in ((12, 31), (1, 1)) and n.tm_min % 10 == 0), dry=True)
+@egg("newyear", "Outside, for once", "once a year", on=lambda n: ((n.tm_mon, n.tm_mday) in ((12, 31), (1, 1)) and n.tm_min % 10 == 0), dry=True)
 def newyear(w):
     r, room = w.rng, w.room
     n = w.now()
+    if not w.lay.room:                                     # no window to see it through: they do it themselves
+        year = str(n.tm_year + (n.tm_mon == 12))
+        show = formation(w, spelled(year), 24) if can_form(34)(w) else wait(w, 24)
+        for _ in show:
+            if r.random() < w.dt * 1.2:
+                w.burst(r.uniform(w.lay.x0 + 8, w.lay.x1 - 8), r.uniform(w.lay.surface + 6, w.lay.bottom - w.lay.sand - 4), 26, 5)
+                w.light.flash += np.float32(r.choice((P.GREEN, P.AMBER, P.CYAN, P.YELLOW))) * .2
+            yield
+        return
     if (n.tm_mon, n.tm_mday, n.tm_hour, n.tm_min) == (1, 1, 0, 0):
         w.say("happy new year. still no fish.", 20)
     end = w.t + 45
@@ -357,7 +385,7 @@ def bigfish(w):
 
 # ---------------------------------------------------------------- Pixel
 
-@egg("rounds", "Rounds", "somebody's checking the perimeter", weight=3, dry=True, when=lambda w: w.lay.w >= 100 and w.lay.h >= 34 and not w.room.pixel.away)
+@egg("rounds", "Rounds", "somebody's checking the perimeter", weight=3, dry=True, when=lambda w: w.lay.room and w.lay.w >= 100 and w.lay.h >= 34 and not w.room.pixel.away)
 def rounds(w):
     px, lay = w.room.pixel, w.lay
     px.away = True
@@ -381,7 +409,7 @@ def rounds(w):
     px.mrrp("mrrp.")
 
 
-@egg("cursor", "Unfinished business", "he has never caught it", weight=3, dry=True, when=lambda w: w.lay.w >= 100 and w.lay.h >= 34 and not w.room.pixel.away)
+@egg("cursor", "Unfinished business", "he has never caught it", weight=3, dry=True, when=lambda w: w.lay.room and w.lay.w >= 100 and w.lay.h >= 34 and not w.room.pixel.away)
 def cursor(w):
     px, lay = w.room.pixel, w.lay
     px.away = True
@@ -414,7 +442,7 @@ def paw(w):
         x = middle(w) + w.rng.randint(-30, 30)
         a = w.add(S.PAW, x, lay.top - 5, z="front", clip=lay.glass)
         a.leaves, a.lit = False, (.9, .9, .9)
-        up = w.add(S.PIXEL_NAP[0], x - 6, max(0, lay.top - 6), z="room", clip=(0, 0, lay.w, lay.top - 1))
+        up = w.add(S.PIXEL_NAP[0], x - 6, max(0, lay.top - 6), z="room", clip=(0, 0, lay.w, max(0, lay.top - 1)))
         up.leaves, up.lit = False, (.8, .8, .8)
         for swat in range(3):
             for k in range(5):
@@ -948,46 +976,55 @@ def corner(w):
         w.overlays.remove(draw)
 
 
-@egg("fin", "Dun dun", "he had it specially made", weight=3, when=lambda w: w.big)
+@egg("fin", "Dun dun", "he had it specially made", stage=True, weight=3, when=lambda w: w.big)
 def fin(w):
     lay = w.lay
     way = w.rng.choice((-1, 1))
     start = middle(w) - way * 60
-    a = w.add(S.SHARK, start, lay.surface - 3, vx=way * 7, z="mid", clip=(lay.x0, lay.top, lay.x1, lay.surface + 1))
-    a.leaves = False
     w.say("nobody panic.")
+    top = yield from ebb(w)
+    a = w.add(S.SHARK, start, top - 3, vx=way * 7, z="mid", clip=(lay.x0, lay.top, lay.x1, top + 1))
+    a.leaves = False
     while a.t < 8:
-        w.scare(a.x + 5, lay.surface + 2, 40, 2.5, .2)
+        w.scare(a.x + 5, top + 2, 40, 2.5, .2)
         yield
     a.alive = False
-    b = w.add(S.SHARKLET, a.x, lay.surface - 1, vx=way * 7, vy=2.0, fps=5)
-    yield from wait(w, 3.5)
+    b = w.add(S.SHARKLET, a.x, top - 1, vx=way * 7, vy=2.0, fps=5)
+    yield from refill(w)
+    yield from wait(w, 2.2)
     b.vy = 0
     w.pop(lambda: (b.x - 2, b.y - 4), None, ["hi"], 4, P.AMBER)
     yield from until_gone(b)
 
 
-@egg("nessie", "Unconfirmed", "one blurry frame", weight=2, when=lambda w: w.big)
+@egg("nessie", "Unconfirmed", "one blurry frame", stage=True, weight=2, when=lambda w: w.big)
 def nessie(w):
     lay = w.lay
     way = w.rng.choice((-1, 1))
-    a = w.add(S.NESSIE, lay.x0 - 30 if way > 0 else lay.x1, lay.surface - 1, vx=way * 5, z="back", bob=.8,
-              clip=(lay.x0, lay.top, lay.x1, lay.surface + 3), glow=1)
+    top = yield from ebb(w)
+    a = w.add(S.NESSIE, middle(w) - way * 60, top - 1, vx=way * 5, z="back", bob=.8, clip=(lay.x0, lay.top, lay.x1, top + 3), glow=1)
+    a.life = 22
     w.say("i'm not logging that. nobody would believe me.")
+    while a.t < a.life - 1.5:
+        yield
+    a.vy = 3                                               # and under
     yield from until_gone(a)
+    yield from refill(w)
 
 
-@egg("duck", "Rubber duck", "explain it to him, line by line", weight=3, when=deep)
+@egg("duck", "Rubber duck", "explain it to him, line by line", stage=True, weight=3, when=deep)
 def duck(w):
     lay = w.lay
-    a = w.add(S.DUCK, middle(w) - 30, lay.surface - 3, vx=1.6, z="mid", bob=.5, clip=(lay.x0, lay.top, lay.x1, lay.surface + 2))
-    a.life = 50
+    top = yield from ebb(w)
+    a = w.add(S.DUCK, middle(w) - 30, top - 3, vx=1.6, z="mid", bob=.5, clip=(lay.x0, lay.top, lay.x1, top + 2))
+    a.life = 26
     lines = ["so the loop starts at zero", "and then i free the...", "oh.", "never mind. thanks."]
     yield from wait(w, 4)
     for l in lines:
-        w.pop(lambda: (a.x + 10, lay.surface + 2), None, l, 3.4, P.YELLOW)
+        w.pop(lambda: (a.x + 10, top + 2), None, l, 3.4, P.YELLOW)
         yield from wait(w, 4.2)
     yield from until_gone(a)
+    yield from refill(w)
 
 
 @egg("bottle", "Message in a bottle", "somebody down here can write", weight=2.5, dry=True, when=deep)
@@ -1139,9 +1176,36 @@ def seahorse(w):
     yield from until_gone(a)
 
 
+def golden(k):
+    fish = gourami(15 * k, "ffcf3a", "fff2a8", ("ffb52e", "ffe66b"))
+    return [fish.picture(i / PHASES) for i in range(PHASES)]
+
+
+@egg("koi", "Wrong pond", "seen from above, somehow", weight=3, stage=True, when=lambda w: w.big)
+def ponds(w):
+    lay, r = w.lay, w.rng
+    x, way = middle(w), r.choice((-1, 1))
+    out = []
+    w.say(r.choice(("those are koi. i don't have koi.", "somebody left the pond gate open.", "wrong tank. wrong angle. let them through.")), 6)
+    try:
+        for i, (ground, patches) in enumerate(r.sample(KOI, 3)):
+            fish = koi(34 - 4 * i, ground, patches)
+            y = lay.surface + 2 + (lay.bottom - lay.surface - fish.h - 4) * (.12 + .38 * i)
+            a = w.add([fish.picture(k / PHASES) for k in range(PHASES)], x - way * (72 + 26 * i) - fish.w / 2, y, vx=way * (9 - i), z="front", fps=11, bob=.6)
+            a.leaves = False
+            out.append(a)
+        while any((a.x + a.width / 2 - x) * way < 95 for a in out):
+            w.others = max(.3, w.others - w.dt * .5)
+            yield
+    finally:
+        for a in out:
+            a.alive = False
+        w.others = 1.0
+
+
 @egg("wanda", "Wanda", "ask her anything", weight=2.5, when=deep)
 def wanda(w):
-    a = w.cross([f.tinted(P.YELLOW, .7) for f in S.GOURAMI], 6, .35, fps=3)
+    a = w.cross(golden(1.1 if w.big else .7), 6, .35, fps=9)
     yield from wait(w, 4)
     w.pop(lambda: (a.x + 8, a.y - 4), None, ["$ fortune", w.rng.choice(voice.FORTUNES)], 9, P.YELLOW)
     yield from until_gone(a)
@@ -1221,43 +1285,27 @@ def race(w):
             a.alive = False
 
 
-@egg("conga", "Conga", "shrimp, single file", weight=2, when=lambda w: len(w.shrimp) >= 4)
+@egg("conga", "Conga", "shrimp, single file", weight=1.2, when=lambda w: w.stocked and w.lay.w >= 60)
 def conga(w):
-    x = middle(w) - 40
-    line = sorted(w.shrimp, key=lambda s: s.x)
+    lay = w.lay
+    line = [Shrimp(w, lay.x0 - 12 - i * 9) for i in range(7)]
+    w.shrimp += line
     t0 = w.t
     try:
-        while w.t - t0 < 22:
+        while line[-1].x < lay.x1 + 6:
             for i, s in enumerate(line):
-                X = min(max(x + (w.t - t0) * 4 - i * 9, w.lay.x0 + 4), w.lay.x1 - 6)
-                s.held = (X, w.tank.floor_at(X) - 2 - (1.4 if int(w.t * 4 + i) % 4 == 0 else 0))
+                X = lay.x0 - 12 + (w.t - t0) * 8 - i * 9
+                s.held = (X, w.tank.floor_at(min(max(X, lay.x0), lay.x1 - 1)) - 2 - (1.4 if int(w.t * 4 + i) % 4 == 0 else 0))
             yield
     finally:
-        for s in line:
-            s.held = None
-
-
-@egg("pile", "Pile of noodles", "it's how they relax", weight=2.5, when=lambda w: len(w.loaches) >= 3 and w.tank.cave)
-def pile(w):
-    x, y = w.tank.cave
-    try:
-        for l in w.loaches:
-            if abs(l.x - x) < 150:
-                l.held = (x + 9, y)
-        yield from wait(w, 26)
-        w.say("there are four of them in there. it's rated for one.")
-        yield from wait(w, 12)
-    finally:
-        for l in w.loaches:
-            l.held = None
+        w.shrimp = [s for s in w.shrimp if s not in line]
 
 
 @egg("puff", "Offended", "he takes things personally", weight=2.5, when=lambda w: any(f.name == "puffer" for f in w.fish))
 def puff(w):
     f = next(f for f in w.fish if f.name == "puffer")
     w.scare(f.x + 14 * f.face, f.y, 10, 2, .3)
-    f.costume = [S.PUFFED]
-    f.band = f.band
+    f.costume = w.kinds["puffed"][0]
     w.pop(lambda: (f.x + 6, f.y - 6), None, w.rng.choice((["!"], ["i said", "GOOD DAY"], ["segfault THIS"])), 2.6, P.YELLOW)
     yield from wait(w, 6)
     f.costume = None

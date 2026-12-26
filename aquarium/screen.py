@@ -40,8 +40,9 @@ class Canvas:
                 self.ch[y, X] = ord(c)
                 self.fg[y, X] = fg if alpha >= 1 else self.bg[y, X] * (1 - alpha) + np.asarray(fg) * alpha
 
-    def cells(self, xs, ys, chs, fgs, clip=None, fills=None, alpha=1.0):
-        """Many cells at once. `fills` is a background for each, NaN where the one behind shows through."""
+    def cells(self, xs, ys, chs, fgs, clip=None, fills=None, alpha=1.0, solid=None):
+        """Many cells at once. `fills` is a background for each, NaN where the one behind shows through;
+        `solid`, when there is one, says how much of each background covers what is behind."""
         x0, y0, x1, y1 = clip or (0, 0, self.w, self.h)
         m = (xs >= max(x0, 0)) & (xs < min(x1, self.w)) & (ys >= max(y0, 0)) & (ys < min(y1, self.h))
         if not m.all():
@@ -49,11 +50,13 @@ class Canvas:
                 return
             xs, ys, chs, fgs = xs[m], ys[m], chs[m], fgs[m]
             fills = None if fills is None else fills[m]
+            solid = None if solid is None else solid[m]
         if fills is not None:
             f = ~np.isnan(fills[:, 0])
             if f.any():
                 X, Y, F = xs[f], ys[f], fills[f]
-                self.bg[Y, X] = F if alpha >= 1 else self.bg[Y, X] * (1 - alpha) + F * alpha
+                k = alpha if solid is None else solid[f][:, None] * alpha
+                self.bg[Y, X] = F if solid is None and alpha >= 1 else self.bg[Y, X] * (1 - k) + F * k
         self.ch[ys, xs] = chs
         self.fg[ys, xs] = fgs if alpha >= 1 else self.bg[ys, xs] * (1 - alpha) + fgs * alpha
 
@@ -62,7 +65,7 @@ class Canvas:
         t = np.asarray(tint, np.float32)
         lit = np.where(sp.glow[:, None], np.maximum(t, glow), t)
         self.cells(sp.dx + int(round(x)), sp.dy + int(round(y)), sp.ch, sp.fg * lit, clip,
-                   sp.fill * lit if sp.filled else None, alpha)
+                   sp.fill * lit if sp.filled else None, alpha, sp.solid)
 
 
 def _pack(a: np.ndarray, mask: int) -> np.ndarray:
