@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""KAIA // AQUARIUM, the trailer: shots of the tank cut on the beat of a tune played on the
+"""KAIA // AQUARIUM, a one-minute trailer cut on the beat of a tune played on the
 instruments of KAIA's login intro (~/github/arch-config/kaia-desktop/intro/cracktro.py).
 
-Every shot is a tank of its own with a fixed seed, drawn at 4K with real characters, so it comes
-out the same every time. The air stones dance to the tune, as they do on the desktop.
+The tank shots use fixed seeds and the field guide uses the fish's animated sprites.
+The air stones dance to the tune, as they do on the desktop.
 
     python3 tools/trailer.py --sheet out.png 3,9.5,27   frames at those seconds, as one picture
     python3 tools/trailer.py --wav out.wav              the music alone
@@ -33,6 +33,9 @@ INTRO = Path(os.environ.get("KAIA_INTRO", Path.home() / "github" / "arch-config"
 sys.path[:0] = [str(HERE), str(INTRO)]
 import cracktro as C                                    # noqa: E402
 from aquarium import palette as P                       # noqa: E402
+from aquarium.eggs import EGGS                          # noqa: E402
+from aquarium.fishes import BETTAS                      # noqa: E402
+from aquarium.species import SPECIES                    # noqa: E402
 from aquarium.screen import Canvas                      # noqa: E402
 from aquarium.shot import Shooter, font                 # noqa: E402
 from aquarium.world import World                        # noqa: E402
@@ -41,10 +44,9 @@ W, H, FPS, SR = 3840, 2160, 60, C.SR
 C.BPM, C.BEAT, C.BAR, C.STEP = 120, .5, 2.0, .125       # her instruments, at this tune's pace
 BAR, STEP = 2.0, .125
 SUMMER = time.struct_time((2026, 6, 10, 15, 20, 30, 2, 161, 1))
-XMAS = time.struct_time((2026, 12, 14, 9, 5, 30, 0, 348, 0))
 
 # Sections, in bars.
-OPEN, BUILD, MAIN, BREAK, FINAL, OUTRO, END = 2, 4, 6, 14, 16, 27, 30.5
+OPEN, BUILD, MAIN, BREAK, FINAL, OUTRO, END = 2, 4, 6, 14, 16, 27, 30
 
 
 def still(cx=96, cy=27, z=1.0):
@@ -59,31 +61,39 @@ def drift(a, b):
     return cam
 
 
-def shot(b0, b1, say="", eggs=(), warm=10, lead=0.0, phase=.5, seed=5, cam=None, size=(192, 54), now=SUMMER, pre=None):
-    return SimpleNamespace(b0=b0, b1=b1, say=say, eggs=eggs, warm=warm, lead=lead, phase=phase, seed=seed, cam=cam or still(), size=size, now=now, pre=pre)
+def shot(b0, b1, say="", eggs=(), warm=10, lead=0.0, phase=.5, seed=5, cam=None, *,
+         guest=None, betta=None, solo=False, tempo=1.0):
+    """Times are bars in the score. Warm up the tank, then give the action a lead in seconds."""
+    return SimpleNamespace(b0=b0, b1=b1, say=say, eggs=eggs, warm=warm, lead=lead, phase=phase,
+                           seed=seed, cam=cam or still(), guest=guest, betta=betta, solo=solo, tempo=tempo)
 
 
 SHOTS = [
-    shot(2, 4, "her fish tank, in ascii", phase=.3, seed=13, cam=drift((96, 27, 1.0), (96, 25, 1.12))),
-    shot(4, 6, "one tank across both monitors", phase=.42, seed=8, warm=20, size=(384, 54)),
-    shot(6, 8, "the tetras can spell", ("signature",), lead=5.0, seed=8, cam=drift((96, 24, 1.2), (96, 21, 1.5))),
-    shot(8, 10, "wrong pond", ("koi",), lead=8.6, seed=21, cam=drift((112, 22, 1.45), (80, 26, 1.45))),
-    shot(10, 11, "roll for initiative", ("knight",), lead=6.0, seed=8, cam="egg"),
-    shot(11, 12, "waka", ("pacman",), lead=5.0, seed=1, cam="egg"),
-    shot(12, 13, "it runs doom", ("doom",), lead=5.0, seed=1, cam="machine"),
-    shot(13, 14, "segmentation fault", ("segfault",), lead=5.0, seed=3, cam="egg"),
-    shot(14, 16, "moon jellies come up at night", ("jellies",), lead=13.0, phase=.95, seed=3, cam=drift((92, 32, 1.5), (92, 24, 1.5))),
-    shot(16, 18, "after hours", ("afterhours",), lead=10.0, phase=.9, seed=4),
-    shot(18, 19, "this way up", ("octahedron",), lead=11.0, seed=7),
-    shot(19, 20, "nobody panic", ("fin",), lead=5.0, seed=2, cam=drift((90, 14, 1.9), (100, 14, 1.9))),
-    shot(20, 21, "abduction", ("abduction",), lead=7.0, phase=.02, seed=4, cam=drift((85, 20, 1.4), (80, 18, 1.6))),
-    shot(21, 22, "wake up", ("matrix",), lead=8.0, seed=11),
-    shot(22, 24, "the bubbles dance to your music", phase=.4, seed=2, warm=16, cam="stones"),
-    shot(24, 25, "hats, in december", seed=4, warm=16, now=XMAS, cam=drift((90, 22, 1.5), (102, 22, 1.5))),
-    shot(25, 25.5, "", ("puff",), lead=1.2, seed=4, cam="puffer"),
-    shot(25.5, 26, "", ("tux",), lead=5.0, seed=8, cam="egg"),
-    shot(26, 26.5, "", ("skeleton",), lead=7.0, phase=.95, seed=5, cam="egg"),
-    shot(26.5, 27, "", ("bigfish",), lead=8.5, seed=14, cam=still(108, 20, 1.6)),
+    shot(0, 2, "i was going to get one fish.", guest="halfmoon", solo=True, seed=8, lead=9.5, cam="visitor"),
+    shot(2, 4, "maybe two.", betta="rose", seed=13, phase=.39, cam=drift((95, 25, 1.18), (96, 27, 1))),
+    shot(4, 6, cam="guide"),
+    shot(6, 7, "blue snakeskin discus", guest="discus", solo=True, seed=3, lead=9.2, cam="visitor"),
+    shot(7, 8, "fantail goldfish", guest="goldfish", solo=True, seed=9, lead=10.5, cam="visitor"),
+    shot(8, 10, "the reflection blinked first.", ("mirror",), lead=3.25, seed=5, betta="delta", solo=True,
+         cam=drift((96, 23, 1.8), (96, 23, 2.15))),
+    shot(10, 11, "en garde.", ("duel",), lead=2, seed=7, solo=True, cam=still(96, 24, 2.35)),
+    shot(11, 12.5, "port forwarding", ("warp",), lead=4.5, seed=5, solo=True, cam=still(96, 24, 1.4)),
+    shot(12.5, 14, "she brought the kids.", ("fryday",), lead=6, seed=2, phase=.72, solo=True,
+         cam=drift((119, 19, 2.35), (62, 19, 2.35))),
+    shot(14, 16, "the night shift", ("jellies",), lead=13, phase=.95, seed=3, solo=True,
+         cam=drift((101, 32, 1.8), (101, 24, 1.8))),
+    # Match the disco's 124 bpm and the sequencer's five steps per second to the score.
+    shot(16, 18, "this is after hours. i'm kaia.", ("afterhours",), lead=10, phase=.89,
+         seed=4, tempo=C.BPM / 124, cam=drift((96, 26, 1), (96, 22, 1.2))),
+    shot(18, 20, eggs=("strudel",), lead=3.2, phase=.84, seed=11, tempo=1 / (5 * STEP),
+         solo=True, cam=still(96, 39, 2.8)),
+    shot(20, 21, "roll for initiative", ("knight",), lead=3.35, seed=11, solo=True, cam=still(105, 46, 3.4)),
+    shot(21, 22, "they took the snail.", ("abduction",), lead=6.15, phase=.02, seed=4, solo=True,
+         cam=still(67, 10, 2.75)),
+    shot(22, 23, eggs=("puff",), lead=.1, seed=2, cam="puffer"),
+    shot(23, 25, eggs=("receipt",), lead=1.3, seed=1, solo=True, cam="machine"),
+    shot(25, 27, "i didn't teach them that.", ("signature",), lead=1.6, phase=.9, seed=8,
+         cam=drift((96, 24, 1.15), (96, 21, 1.55))),
 ]
 
 
@@ -114,13 +124,6 @@ def bubble(note, dur=.09):
     t = np.arange(n) / SR
     f = C.n2f(note) * (1 + 2.6 * (t / dur) ** 2)
     return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.sin(np.pi * np.clip(t / dur, 0, 1)) ** .7 * np.exp(-t / dur)
-
-
-def waka(dur=1.9):
-    n = int(dur * SR)
-    t = np.arange(n) / SR
-    f = 420 + 300 * np.abs(((t * 8) % 2) - 1)
-    return C.pulse(f, .5, n) * .8
 
 
 def saucer(dur=2.0):
@@ -227,15 +230,19 @@ def compose() -> np.ndarray:
 
     # What is on the screen, where it is on the screen.
     for s in SHOTS:
-        for e, sig, gain in (("pacman", waka(), .07), ("abduction", saucer(), .1)):
-            if e in s.eggs:
-                add("lead", at(s.b0), sig, gain, pan=-.2, rev=.3)
-        if "fin" in s.eggs:
-            for k, nt in ((0, 40), (4, 41), (8, 40), (12, 41)):
-                add("bass", at(s.b0, k), C.bass_note(nt - 12, 3 * STEP, 700), .5)
-        if "segfault" in s.eggs:
-            nz = np.random.default_rng(3).uniform(-1, 1, int(.35 * SR))
-            add("lead", at(s.b0), C.crunch(nz * np.exp(-np.arange(len(nz)) / SR / .09), 24, 4), .16, rev=.2)
+        if "abduction" in s.eggs:
+            add("lead", at(s.b0), saucer(), .09, pan=-.2, rev=.3)
+        if "duel" in s.eggs:
+            add("lead", at(s.b0, 8), C.bell(93), .25, rev=.55)
+        if "warp" in s.eggs:
+            for j in range(6):
+                add("seq", at(s.b0, 9 + j), bubble(72 + j * 2), .18, pan=(j - 2.5) / 3, rev=.4)
+        if "puff" in s.eggs:
+            add("lead", at(s.b0), bubble(50, .26), .42, rev=.35)
+        if "receipt" in s.eggs:
+            for j in range(4, 11):
+                add("seq", at(s.b0) + j / 2.8 - s.lead, C.blip(84, .034), .095, pan=.2)
+
     add("seq", at(END) - .75, C.power_off(), .3)
 
     duck = np.ones(ns)
@@ -307,24 +314,25 @@ def look(c, cx, cy, z, zmax):
     a, b = int(x0), int(y0)
     e, f = min(c.w, math.ceil(x0 + vw) + 1), min(c.h, math.ceil(y0 + vh) + 1)
     part = SimpleNamespace(ch=c.ch[b:f, a:e], fg=c.fg[b:f, a:e], bg=c.bg[b:f, a:e])
-    im = Image.fromarray(shooter(cw).array(part))
+    pixels = shooter(cw).array(part)
     box = ((x0 - a) * cw, (y0 - b) * 2 * cw, (x0 - a + vw) * cw, (y0 - b + vh) * 2 * cw)
     if abs(box[2] - box[0] - W) < 1:
         i, j = round(box[0]), round(box[1])
-        return np.asarray(im)[j:j + H, i:i + W].copy()
+        return np.ascontiguousarray(pixels[j:j + H, i:i + W])
+    im = Image.fromarray(pixels)
     box = (box[0], box[1], min(box[2], im.width), min(box[3], im.height))
     return np.asarray(im.resize((W, H), Image.BICUBIC, box=box)).copy()
 
 
-def caption(img, words, since, left):
-    """Bottom left, typed on a line of shade, gone just before the cut."""
+def caption(img, words, since, left, top=False):
+    """Typed on a line of shade, clear of the action, gone just before the cut."""
     if not words or since < .1 or left < .08:
         return
     f = font(100)
     shown = words[:max(0, int((since - .1) * 34))]
     cell = f.getlength("M")
-    x, y, wide = 110, H - 250, int(cell * (len(words) + 3) + 50)
-    img[y - 20:y + 135, x - 30:x - 30 + wide] = (img[y - 20:y + 135, x - 30:x - 30 + wide] * .25).astype(np.uint8)
+    x, y, wide = 110, 125 if top else H - 250, int(cell * (len(words) + 3) + 50)
+    img[y - 20:y + 135, x - 30:x - 30 + wide] //= 4
     im = Image.fromarray(img[y - 20:y + 135, x - 30:x - 30 + wide])
     d = ImageDraw.Draw(im)
     text = "> " + shown
@@ -335,24 +343,41 @@ def caption(img, words, since, left):
     img[y - 20:y + 135, x - 30:x - 30 + wide] = np.asarray(im)
 
 
-def terminal(t):
-    """The desktop, left alone."""
-    img = np.empty((H, W, 3), np.uint8)
-    img[:] = P.BG
-    im = Image.fromarray(img)
-    d, f = ImageDraw.Draw(im), font(110)
-    cell = f.getlength("M")
-    typed = lambda s, since, rate: s[:max(0, int(since * rate))]
-    rows = [(typed("desktop idle 10:00", t - .3, 40), INK["DIM"]), ((f"$ {typed('kaia-aquarium', t - 1.6, 14)}") if t > 1.3 else "", INK["GREEN"]),
-            (typed("filling the tank...", t - 2.9, 40), INK["DIM"])]
-    y = 860
-    for i, (s, col) in enumerate(rows):
-        d.text((330, y + i * 170), s, col, f, features=["-calt", "-liga"])
-    i = 2 if t > 2.9 else 1 if t > 1.3 else 0
-    if t % .5 < .28:
-        x = 330 + cell * len(rows[i][0])
-        d.rectangle((x + 6, y + i * 170 + 12, x + cell - 4, y + i * 170 + 128), INK["GREEN"])
-    return np.asarray(im).copy()
+class Guide:
+    """The two rows of the field guide light up in pairs as the drums come in."""
+
+    def __init__(self):
+        self.c = Canvas(192, 54)
+        self.fish = [(key, SPECIES[key].build(1.0)) for key in BETTAS]
+        y, x = np.mgrid[:18, :36]
+        self.light = np.exp(-((x - 17) / 14) ** 2 - ((y - 8) / 10) ** 2)[..., None]
+
+    def frame(self, i, seen=True):
+        if not seen:
+            return
+        c, t = self.c, i / FPS
+        c.clear(P.BG)
+        c.text(4, 2, "KAIA // AQUARIUM", P.GREEN)
+        c.text(25, 2, "FIELD GUIDE", P.TEXT)
+        c.text(173, 2, "BETTAS  //  10", P.MID)
+        for j, (key, fish) in enumerate(self.fish):
+            row, col = divmod(j, 5)
+            x, y = 4 + col * 37, 6 + row * 21
+            age = t - col * .375 - row * .125
+            k = np.clip(age * 6, 0, 1)
+            strength = .4 + .6 * k
+            c.bg[y:y+18, x:x+36] = strength * (P.PANEL + self.light * (1, 24, 32))
+            if age < 0:
+                continue
+            facing = 1 if col < 2 or (col == 2 and row == 0) else -1
+            pic = fish.picture(t * SPECIES[key].beat + j * .19, facing)
+            c.stamp(pic, x + (36 - fish.w) // 2, y + (16 - fish.h) // 2,
+                    alpha=k, clip=(x, y, x + 36, y + 16))
+            c.text(x + (36 - len(key)) // 2, y + 16, key, P.GREEN, alpha=k)
+        c.text(4, 50, ":visit crown", P.AMBER)
+        c.text(19, 50, "invite a copper crowntail", P.MID)
+        c.text(160, 50, "--tour    meet every visitor", P.GREEN)
+        return shooter(20).array(c)
 
 
 @lru_cache(4)
@@ -380,10 +405,10 @@ def lit(frame):
 
 
 def title(c, t):
-    c.bg *= .42
-    c.fg *= .42
+    c.bg *= .31
+    c.fg *= .25
     ramp = " .:-=+*#%@"
-    y = 13
+    y = 9
     k = 1.0 if lit(int(t * FPS)) else .2
     for words, high in (("KAIA", 13), ("AQUARIUM", 11)):
         m = big(words, high)
@@ -397,7 +422,7 @@ def title(c, t):
         wob = 1 + .16 * np.sin(xx * .14 - t * 4 + yy * .3)[:, None]
         col = (a * (1 - g) + b * g) * k * wob
         X, Y = xx + x, yy + y
-        c.bg[Y, X] = c.bg[Y, X] * (1 - v[:, None] * .75) + col * v[:, None] * .3
+        c.bg[Y, X] = c.bg[Y, X] * (1 - v[:, None] * .75) + col * v[:, None] * .47
         c.fg[Y, X] = np.clip(col * 1.1, 0, 255)
         c.ch[Y, X] = [ord(ramp[min(9, int(q * 9.99))]) for q in v]
         y += high + 2
@@ -408,14 +433,25 @@ class Take:
 
     def __init__(self, s, lev):
         self.s, self.lev = s, lev
-        w = self.w = World(*s.size, 1 if s.size[0] < 300 else 2, seed=s.seed, phase=s.phase, now=lambda: s.now)
-        w.eggs.next_at = w.eggs.feed_at = 1e9
-        self.c = Canvas(*s.size)
-        for _ in range(int(s.warm * 20)):
+        w = self.w = World(192, 54, seed=s.seed, phase=s.phase, now=lambda: SUMMER, betta=s.betta)
+        w.visitors.next_at = w.eggs.next_at = w.eggs.feed_at = 1e9
+        self.c = Canvas(192, 54)
+        if s.solo:  # Clear the foreground for a single visitor or the computer.
+            w.fish.clear()
+            w.schools.clear()
+            w.loaches.clear()
+        for _ in range(round(s.warm * 20)):
             w.step(.05)
+        if s.guest:
+            w.visitors.invite(s.guest)
+        if s.cam == "machine":
+            w.machine.next("face")
         for e in s.eggs:
-            assert w.eggs.start(e), e
-        for _ in range(int(s.lead * 20)):
+            if not w.eggs.start(e):
+                raise ValueError(f"could not stage {e}")
+        for tick in range(round(s.lead * 20)):
+            if "jellies" in s.eggs and tick == round((s.lead - 3) * 20):
+                w.eggs.start("meteor")
             w.step(.05)
         self.eye = None
 
@@ -425,42 +461,33 @@ class Take:
             return cam(w, u)
         if cam == "machine":
             x, y = w.tank.machine
-            return x + 13, y + 3, 3.6 + .3 * u
-        if cam == "stones":
-            return w.stones[0] + 18, 30, 2.0
-        if cam == "puffer":
-            f = next(f for f in w.fish if f.name == "puffer")
-            at, z = (f.x, f.y), 2.6
-        else:
-            a = [a for a in w.actors if a.alive]
-            at, z = ((sum(b.x + b.width / 2 for b in a) / len(a), sum(b.y for b in a) / len(a) + 2) if a else self.eye or (96, 27)), 2.2
+            return x + 15, y - 1, 2.55
+        if cam == "visitor":
+            f = w.visitors.current
+            return f.x + f.face * (8 - 12 * u), f.y + 1.0, 2.8
+        if cam != "puffer":
+            raise ValueError(f"unknown camera {cam}")
+        f = next(f for f in w.fish if f.name == "puffer")
+        at = (f.x, f.y - 1)
         self.eye = at if self.eye is None else tuple(p + (q - p) * .06 for p, q in zip(self.eye, at))
-        return (*self.eye, z)
+        return (*self.eye, 3.1)
 
     def frame(self, i, seen=True):
         s, w = self.s, self.w
-        T = s.b0 * BAR + i / FPS
-        w.levels = self.lev[min(int(T * FPS), len(self.lev) - 1)]
-        w.step(1 / FPS)
-        w.draw(self.c)
-        if not seen:
-            return self.camera(i / FPS / ((s.b1 - s.b0) * BAR))
         since, dur = i / FPS, (s.b1 - s.b0) * BAR
-        if s.size[0] > 300:                                    # both monitors: a strip across the middle, sliding in
-            part = shooter(10).array(self.c)
-            img = np.zeros((H, W, 3), np.uint8)
-            img[:] = P.scale(P.BG, .6)
-            y = (H - part.shape[0]) // 2
-            img[y:y + part.shape[0]] = part
-            img[y:y + part.shape[0], W // 2 - 5:W // 2 + 5] = 0
-        else:
-            cx, cy, z = self.camera(since / dur)
-            zmax = max(self.camera(0)[2], self.camera(1)[2]) if callable(s.cam) else 3.9 if s.cam == "machine" else z
-            img = look(self.c, cx, cy, z, zmax)
-        if s.b0 == OPEN:                                       # the lamp comes on
-            k = min(1.0, since / 1.2) if lit(int(since * FPS)) else .1
-            img = (img * k).astype(np.uint8)
-        caption(img, s.say, since, dur - since)
+        w.levels = self.lev[round(s.b0 * BAR * FPS) + i]
+        w.step(s.tempo / FPS)
+        w.draw(self.c)
+        cx, cy, z = self.camera(since / dur)
+        if not seen:
+            return
+        zmax = max(self.camera(0)[2], self.camera(1)[2]) if callable(s.cam) else z
+        if s.b0 == 0 and since < .55:
+            fade = .25 + .75 * math.sin(since * math.pi / 1.1)
+            self.c.fg *= fade
+            self.c.bg *= fade
+        img = look(self.c, cx, cy, z, zmax)
+        caption(img, s.say, since, dur - since, top="knight" in s.eggs)
         return img
 
 
@@ -476,7 +503,7 @@ def end_frame(take, t, seen=True):
     im = Image.fromarray(img[1500:1900])
     d, f = ImageDraw.Draw(im), font(84)
     cell = f.getlength("M")
-    for i, (s, col, at) in enumerate((("an ascii screensaver for the KAIA desktop", INK["TEXT"], .6), ("53 surprises. she still hasn't decided on fish.", INK["MID"], 1.5))):
+    for i, (s, col, at) in enumerate((("an ASCII screensaver for the KAIA desktop", INK["TEXT"], .6), (f"{len(SPECIES)} visitors. {len(EGGS)} secrets. still deciding on fish.", INK["MID"], 1.5))):
         d.text(((W - cell * len(s)) / 2, 30 + i * 140), s[:max(0, int((t - at) * 36))], col, f, features=["-calt", "-liga"])
     img[1500:1900] = np.asarray(im)
     tau = t - ((END - OUTRO) * BAR - .75)
@@ -494,9 +521,10 @@ def end_frame(take, t, seen=True):
 
 def pieces():
     """(frames, a maker of one frame at a time) for each part, in order."""
-    yield round(OPEN * BAR * FPS), lambda lev: lambda i, seen=True: terminal(i / FPS)
+    if SHOTS[0].b0 != 0 or SHOTS[-1].b1 != OUTRO or any(a.b1 != b.b0 for a, b in zip(SHOTS, SHOTS[1:])):
+        raise ValueError("the shot list must cover the score up to the title without gaps or overlaps")
     for s in SHOTS:
-        yield round((s.b1 - s.b0) * BAR * FPS), lambda lev, s=s: Take(s, lev).frame
+        yield round((s.b1 - s.b0) * BAR * FPS), lambda lev, s=s: Guide().frame if s.cam == "guide" else Take(s, lev).frame
 
     def end(lev):
         take = Take(shot(OUTRO, END, phase=.45, seed=21, warm=30), lev)
@@ -509,12 +537,12 @@ def film(job):
     n, make = list(pieces())[k]
     out = Path(folder) / f"{k:02d}.mp4"
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-                            "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "fast", "-crf", str(crf),
+                            "-filter_threads", "1", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                             "-tune", "animation", "-threads", "3", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                             "-color_range", "tv", str(out)], stdin=subprocess.PIPE)
     frame = make(lev)
     for i in range(n):
-        enc.stdin.write(frame(i).tobytes())
+        enc.stdin.write(memoryview(frame(i)))
     enc.stdin.close()
     if enc.wait():
         raise SystemExit(f"ffmpeg failed on part {k}")
@@ -533,12 +561,23 @@ def tile(job):
     return out
 
 
+def finish(folder, parts, out):
+    """All the parts and tune.wav live beside the list, even for a relative output path."""
+    playlist = folder / "list.txt"
+    playlist.write_text("".join(f"file '{p.name}'\n" for p in parts))
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", str(playlist), "-i", str(folder / "tune.wav"),
+        "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", "volume=-2.8dB", "-c:a", "aac", "-b:a", "320k",
+        "-metadata", "title=KAIA // AQUARIUM", "-movflags", "+faststart", str(out),
+    ], check=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sheet", nargs=2, metavar=("PNG", "SECONDS"), help="SECONDS may be `all`: late in every shot")
     ap.add_argument("--wav", type=Path)
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--crf", type=int, default=17)
+    ap.add_argument("--crf", type=int, default=15)
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args()
     audio = compose()
@@ -562,14 +601,12 @@ def main():
             sheet.paste(im, (i % cols * 960, i // cols * 540))
         sheet.save(a.sheet[0])
     if a.out:
-        with tempfile.TemporaryDirectory(dir=a.out.parent) as d:
+        with tempfile.TemporaryDirectory(dir=a.out.resolve().parent) as d:
             write_wav(Path(d) / "tune.wav", audio)
             order = sorted(range(len(counts)), key=lambda k: -counts[k])
             with ProcessPoolExecutor(a.jobs) as pool:
                 parts = sorted(pool.map(film, [(k, lev, d, a.crf) for k in order]))
-            (Path(d) / "list.txt").write_text("".join(f"file '{p}'\n" for p in parts))
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(Path(d) / "list.txt"), "-i", str(Path(d) / "tune.wav"),
-                            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", str(a.out)], check=True)
+            finish(Path(d), parts, a.out)
         print(a.out)
 
 

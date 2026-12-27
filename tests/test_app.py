@@ -69,6 +69,11 @@ class Running(unittest.TestCase):
     def test_a_saver_ends_at_any_key(self):
         self.leaves(run(["--saver"], [(1, b"x")]), 3)
 
+    def test_inviting_a_visitor_and_reading_the_guide(self):
+        script = [(.15, b"V"), (.32, b"\x1b[C"), (.48, b"V"), (.6, b"i"),
+                  (.75, b":visit knife\r"), (.94, b"v"), (1.1, b"q")]
+        self.leaves(run(["--tour", "--betta", "veil", "--visit", "crown"], script, 80, 24), 3)
+
     def test_a_saver_ends_at_a_click(self):
         self.leaves(run(["--saver"], [(1, b"\x1b[<0;5;5M")]), 3)
 

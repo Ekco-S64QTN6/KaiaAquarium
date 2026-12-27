@@ -15,6 +15,7 @@ from .fishes import shelf
 from .life import Bubbles, Fish, Flake, Loach, School, Shrimp, Snail
 from .room import Machine, Room
 from .tank import Layout, Light, Tank
+from .visitors import Visitors
 
 
 def season(now: time.struct_time) -> str:
@@ -65,7 +66,7 @@ class Actor:
 
 class World:
     def __init__(self, w: int, h: int, panes: int = 1, seed=None, phase=None, day=1200.0, fish=True, book=None,
-                 now=time.localtime, load=None, room=False):
+                 now=time.localtime, load=None, room=False, tour=False, betta=None):
         self.now = now
         n = now()
         self.season = season(n)
@@ -105,6 +106,7 @@ class World:
         self.machine = Machine(self)
         self.stones = [int(a + (b - a) * (.12 if i % 2 == 0 else .9)) for i, (a, b) in enumerate(self.lay.panes)]
         self.stones = [min(max(x, self.lay.x0 + 6), self.lay.x1 - 7) for x in self.stones]
+        self.visitors = Visitors(self, seed, tour, betta)
         self._stock()
         if self.season == "fools":
             self.backwards = -1
@@ -127,7 +129,7 @@ class World:
             return
         lay = self.lay
         deep = lay.bottom - lay.surface
-        self.kinds = kinds = shelf(min(1.15, max(.5, deep / 34)))
+        self.kinds = kinds = shelf(min(1.15, max(.5, deep / 34)), self.visitors.resident)
         for i, (a, b) in enumerate(lay.panes):
             wide = min(b, lay.x1) - max(a, lay.x0)
             pane = (max(a, lay.x0), min(b, lay.x1))
@@ -142,8 +144,6 @@ class World:
                 Fish(self, name, kinds[name][k % len(kinds[name])], speed, band, z, flap, pane))
             if big:
                 new("angel", i, 2.2, (.1, .7), 1, .4)
-                if i == 0:
-                    new("angel", 1, 2.0, (.3, .9), 1, .4)
                 new("betta" if i % 2 == 0 else "angel", i if i % 2 == 0 else i + 1, 1.9, (.05, .5), 0, .4)
             if deep >= 14:
                 first = r.randrange(2)
@@ -165,8 +165,13 @@ class World:
         """The biggest shoal: the one that can spell."""
         return max((s for s in self.schools if s.frames is S.NEON), key=len, default=None)
 
+    @property
+    def swimmers(self):
+        guest = self.visitors.current
+        return [*self.fish, guest] if guest else self.fish
+
     def count(self):
-        return sum(map(len, self.schools)) + len(self.fish) + len(self.loaches)
+        return sum(map(len, self.schools)) + len(self.swimmers) + len(self.loaches)
 
     # -- what things in it can ask for
 
@@ -260,6 +265,7 @@ class World:
         self.pace += (calm * self.eggs.pace - self.pace) * min(1, dt)
         self.eggs.step(dt)
         if not self.hidden:
+            self.visitors.step(dt)
             for group in (self.schools, self.fish, self.loaches, self.shrimp):
                 for one in group:
                     one.step(dt)
@@ -332,6 +338,7 @@ class World:
             for group in (self.schools, [f for f in fish if f.z], self.loaches, self.shrimp):
                 for one in group:
                     one.draw(c)
+            self.visitors.draw(c)
         k = np.maximum(self.light.tint, .5)
         for f in self.food:
             c.text(f.x, f.y, f.ch, np.float32(f.col) * k, clip=lay.water)

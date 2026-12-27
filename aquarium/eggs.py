@@ -13,9 +13,10 @@ import numpy as np
 
 from . import palette as P
 from . import sprites as S
+from . import voice
 from .fishes import KOI, PHASES, gourami, koi
 from .life import Shrimp
-from . import voice
+from .species import SPECIES
 
 EGGS: dict[str, "Egg"] = {}
 
@@ -122,6 +123,8 @@ class Director:
                 next(r[1])
             except StopIteration:
                 self.running.remove(r)
+        if w.visitors.tour:
+            return  # scripted and keyboard surprises still run during a tour
         n = w.now()
         stamp = f"{n.tm_yday}:{n.tm_hour}:{n.tm_min}"
         for e in EGGS.values():                         # the ones that keep an appointment
@@ -1191,7 +1194,8 @@ def ponds(w):
         for i, (ground, patches) in enumerate(r.sample(KOI, 3)):
             fish = koi(34 - 4 * i, ground, patches)
             y = lay.surface + 2 + (lay.bottom - lay.surface - fish.h - 4) * (.12 + .38 * i)
-            a = w.add([fish.picture(k / PHASES) for k in range(PHASES)], x - way * (72 + 26 * i) - fish.w / 2, y, vx=way * (9 - i), z="front", fps=11, bob=.6)
+            a = w.add([fish.picture(k / PHASES) for k in range(PHASES)], x - way * (72 + 26 * i) - fish.w / 2,
+                      y, vx=way * (9 - i), z="front", fps=PHASES * 11 / 12, bob=.6)
             a.leaves = False
             out.append(a)
         while any((a.x + a.width / 2 - x) * way < 95 for a in out):
@@ -1205,7 +1209,7 @@ def ponds(w):
 
 @egg("wanda", "Wanda", "ask her anything", weight=2.5, when=deep)
 def wanda(w):
-    a = w.cross(golden(1.1 if w.big else .7), 6, .35, fps=9)
+    a = w.cross(golden(1.1 if w.big else .7), 6, .35, fps=PHASES * .75)
     yield from wait(w, 4)
     w.pop(lambda: (a.x + 8, a.y - 4), None, ["$ fortune", w.rng.choice(voice.FORTUNES)], 9, P.YELLOW)
     yield from until_gone(a)
@@ -1317,6 +1321,303 @@ def doom(w):
     w.machine.next("doom")
     w.say("yes. it runs that.")
     yield from wait(w, 15)
+
+
+# ---------------------------------------------------------- from the other tanks
+
+def vignette(w, duration, draw, dim=1.):
+    """Temporary foreground animation. Advance on the tank clock, even in a headless capture."""
+    start = w.t
+
+    def paint(c):
+        draw(c, w.t - start)
+
+    w.overlays.append(paint)
+    try:
+        while w.t - start < duration:
+            if dim < 1:
+                w.others = 1 - (1 - dim) * min(1, w.t - start, duration - (w.t - start))
+            yield
+    finally:
+        w.overlays.remove(paint)
+        if dim < 1:
+            w.others = 1.
+
+
+@egg("nest", "Open house", "he puts the roof on first", stage=True, when=big)
+def nest(w):
+    f = next((f for f in w.fish if f.name == "betta"), None)
+    if not f:
+        return
+    lay = w.lay
+    x = min(max(f.x, lay.x0 + f.wide), lay.x1 - f.wide)
+    top = lay.surface + 1
+    f.held = (x, top + f.h / 2 + 3)
+    w.say("he's building something. i know better than to ask for an eta.")
+    try:
+        yield from wait(w, 4)
+        cx = round(x + f.face * (f.wide / 2 - 2))
+        bubbles = [(i, j, w.rng.choice("ooO°")) for j, n in enumerate((10, 8, 4)) for i in range(-n, n + 1)]
+        bubbles.sort(key=lambda b: abs(b[0]) + 3 * b[1])
+
+        def draw(c, t):
+            for i, (dx, dy, mark) in enumerate(bubbles):
+                age = t - i * .16
+                if age < 0 or t > 10.8 + .2 * dy - .16 * abs(dx):
+                    continue
+                rise = min(1, age / 1.35)
+                bx = round(cx + dx * rise)
+                by = round(f.y * (1 - rise) + (top + dy) * rise)
+                glint = math.sin(t * 4 + dx * .7 + dy) > .87
+                c.text(bx, by, "*" if glint else mark, P.WHITE if glint else P.CYAN, clip=lay.water)
+
+        yield from vignette(w, 11.5, draw)
+    finally:
+        f.held = None
+
+
+@egg("mirror", "One frame late", "the reflection blinks first", stage=True, when=deep)
+def mirror(w):
+    x, lay = middle(w), w.lay
+    mid = (lay.bottom - lay.sand + lay.surface) // 2
+    k = SPECIES[w.visitors.resident].build(1.12 if w.big else .7)
+    w.say("there's one betta. the other one has terrible latency.")
+
+    def draw(c, t):
+        fade = min(1, t, 10 - t)
+        for dy in range(-k.h // 2, k.h // 2 + 1):
+            glint = (dy - int(t * 6)) % 9 == 0
+            c.text(x, mid + dy, "*" if glint else ":", P.TEXT if glint else P.CYAN, alpha=fade, clip=lay.water)
+        for side in (-1, 1):
+            # The reflection gets impatient, looks at you, then catches up.
+            delay = (1.65 if side < 0 else 0) if t > 3 else 0
+            look = max(0, 1 - abs(t - delay - 4.6) / .82)
+            turn = round((1 - math.sin(look * math.pi / 2)) * 8) / 8
+            f = k.picture(t * .75, -side * turn)
+            gap = max(0, abs(t - 5) - 2.8) ** 2 * 4
+            X = x + side * (k.w / 2 + gap) - (k.w - 1) / 2
+            c.stamp(f, X, mid - k.h // 2 + math.sin(t * 2), clip=lay.water, alpha=fade * (1 if side < 0 else .72))
+        if 4.35 < t < 5.7:
+            c.text(x + 1 + k.w // 2, mid - k.h // 2, "?", P.YELLOW, clip=lay.water)
+
+    yield from vignette(w, 10, draw, .24)
+
+
+@egg("fryday", "Plus twelve", "she brought the kids", when=deep, stage=True)
+def fryday(w):
+    lay = w.lay
+    k = SPECIES["guppy"].build(1 if w.big else .69)
+    direction = w.rng.choice((-1, 1))
+    y = lay.surface + (lay.bottom - lay.surface - lay.sand) * .38
+    start = lay.x0 - k.w if direction > 0 else lay.x1 + k.w
+    duration = 16
+    speed = (lay.x1 - lay.x0 + 3 * k.w + 36) / duration
+    w.say("i counted one guppy yesterday. i'm going to count again.")
+
+    def draw(c, t):
+        x = start + direction * speed * t
+        f = k.picture(t * 1.25, direction)
+        c.stamp(f, x - k.w / 2, y + 2 * math.sin(t) - k.h / 2, clip=lay.water)
+        for i in range(12):
+            lag = k.w / 2 + 4 + (i // 3) * 6 + (i % 3) * 1.7
+            q = t - lag / speed
+            fry = S.FRY[int(t * 8 + i) % len(S.FRY)]
+            cy = y + math.sin(q) * 2 + (i % 3 - 1) * 1.7 + math.sin(i + t * 3) * .54
+            c.stamp(fry if direction > 0 else fry.flip(), x - direction * lag + math.sin(i + t * 4),
+                    cy, (1.45, 1.27, .7), lay.water)
+
+    yield from vignette(w, duration, draw, .44)
+
+
+@egg("duel", "En garde", "business ends pointing inwards", stage=True, when=deep)
+def duel(w):
+    lay, cx = w.lay, middle(w)
+    cy = (lay.surface + lay.bottom - lay.sand) // 2
+    k = SPECIES["sword"].build(1 if w.big else .69)
+    w.say("swordtails. they have to fight facing the wrong way.")
+
+    def draw(c, t):
+        beat = t % 2
+        reach = max(0, 1 - abs(beat - 1) * 2.1)
+        fade = min(1, t, 10 - t)
+        for side in (-1, 1):
+            f = k.picture(t * 1.5 + side * .09, side, pitch=-.375 if reach > .45 else 0)
+            gap = k.w / 2 + 2 - 10 * reach + 14 * (1 - fade)
+            x = cx + side * gap
+            y = cy + side * math.sin(t * math.pi) * 1.6
+            c.stamp(f, x - k.w / 2, y - k.h / 2, (1, 1, 1) if side > 0 else (.6, 1.22, 1.8), lay.water, fade)
+        if reach > .62:
+            for i in range(8):
+                r = 1 + (beat - .8) * 19
+                a = i * math.pi / 4
+                c.text(round(cx + r * math.cos(a)), round(cy + k.height * .25 + r * math.sin(a) / 2),
+                       "+*"[i % 2], P.YELLOW, clip=lay.water)
+
+    yield from vignette(w, 10, draw, .26)
+
+
+@egg("warp", "Port forwarding", "two holes in the water", stage=True, when=deep)
+def warp(w):
+    lay, cx = w.lay, middle(w)
+    y = (lay.surface + lay.bottom - lay.sand) // 2
+    k = SPECIES["rainbow"].build(1 if w.big else .64)
+    d = w.tank_width() // 5
+    left, right = cx - d, cx + d
+    w.say("i cut out the commute. she's still late.")
+
+    def draw(c, t):
+        # One moving sprite, clipped at the two apertures. Head and tail stay in sync.
+        f = k.picture(t)
+        span = (lay.x1 - lay.x0 - 2 * d + k.w)
+        x = lay.x0 - k.w + span * t / 12
+        c.stamp(f, x, y - f.h // 2, clip=(lay.x0, lay.surface, left, lay.bottom))
+        c.stamp(f, x + 2 * d, y - f.h // 2, clip=(right, lay.surface, lay.x1, lay.bottom))
+        for gate, colour in ((left, P.CYAN), (right, P.AMBER)):
+            size = min(1, t, 12 - t)
+            for i in range(44):
+                a = i * math.tau / 44
+                dx, dy = math.cos(a) * 2.6 * size, math.sin(a) * (f.h // 2 + 1) * size
+                hot = (i + int(t * 23)) % 11 < 3
+                c.text(round(gate + dx), round(y + dy), "*" if hot else ":", P.WHITE if hot else colour,
+                       clip=lay.water)
+
+    yield from vignette(w, 12, draw, .34)
+
+
+@egg("orbit", "Binary system", "the tetras have two suns", stage=True, when=big)
+def orbit(w):
+    s = w.neons
+    if not s:
+        return
+    lay = w.lay
+    a, b = lay.pane_of(s.p[:, 0].mean())
+    cx, cy = (max(a, lay.x0) + min(b, lay.x1)) / 2, (lay.surface + lay.bottom - lay.sand) / 2
+    rx = min(36, w.tank_width() * .2)
+    ry = min(8, (lay.bottom - lay.surface - lay.sand) * .22)
+    angle = np.arange(len(s)) * (math.tau / len(s))
+    start = w.t
+    w.say("two suns. doesn't matter. they'll still want breakfast twice.")
+
+    def draw(c):
+        t = w.t - start
+        for sign, colour in ((-1, P.YELLOW), (1, P.CYAN)):
+            x = cx + sign * rx
+            c.text(x - 2, cy, "((@))", colour, clip=lay.water)
+            for i in range(8):
+                theta = i * math.pi / 4 + sign * t
+                c.text(x + 4 * math.cos(theta), cy + 2 * math.sin(theta), "*", colour, clip=lay.water)
+
+    w.overlays.append(draw)
+    try:
+        while w.t - start < 16:
+            t = w.t - start
+            a = angle + t * .38
+            s.seats = np.column_stack((cx + 2 * rx * np.cos(a), cy + ry * np.sin(2 * a)))
+            w.others = 1 - .84 * min(1, t / 3, (16 - t) / 2)
+            yield
+    finally:
+        s.seats, s.until, w.others = None, 0, 1.
+        w.overlays.remove(draw)
+
+
+@egg("strudel", "Live coding", "a sixteen step bubble machine", dry=True, when=deep)
+def strudel(w):
+    cx, lay = middle(w), w.lay
+    y = lay.bottom - lay.sand - 2
+    pattern = "x..x..x.x..x..x."
+    notes = "C..G..A.D..F..E."
+    colours = (P.GREEN, P.AMBER, P.CYAN, P.YELLOW)
+    start = w.t
+    w.say("i gave the air stone sixteen steps and now it wants a midi clock.")
+
+    def panel(c):
+        beat = int((w.t - start) * 5) % 16
+        c.text(cx - 22, y, ' strudel // s("bd*4")  ', P.GREEN, P.PANEL, clip=lay.water)
+        for i, cell in enumerate(pattern):
+            c.text(cx + 1 + i, y, cell, P.BG if beat == i else colours[i // 4],
+                   P.TEXT if beat == i else P.PANEL, clip=lay.water)
+
+    w.overlays.append(panel)
+    try:
+        last = -1
+        while w.t - start < 12.8:
+            t = w.t - start
+            beat = int(t * 5)
+            if beat > last:
+                i, last = beat % 16, beat
+                if notes[i] != ".":
+                    w.bubs.letter(cx + 1 + i, y - 1, notes[i], colours[i // 4], 3 + i / 9)
+                if i % 4 == 0:
+                    w.burst(cx - 20 + i, y - 1, 5, .9)
+            yield
+    finally:
+        w.overlays.remove(panel)
+
+
+@egg("receipt", "Fishmonger", "the 486 found a printer", dry=True, when=lambda w: w.tank.machine)
+def receipt(w):
+    if not w.tank.machine:
+        return
+    x, y = w.tank.machine
+    lines = ["+-------------------+", "| KAIA   PET SUPPLY |", "|-------------------|",
+             "|   1 tank    20gal |", "|  17 plants        |", "|   0 fish          |",
+             "|   1 hard decision |", "|-------------------|", "| PAID IN SHRIMP    |", "+- - - - - - - - - -+"]
+    w.say("it's a perfectly normal amount of plants.")
+
+    def draw(c, t):
+        n = min(len(lines), int(t * 2.8))
+        lift = max(0, t - 7) ** 2 * 1.7
+        for i, line in enumerate(lines[:n]):
+            dx = math.sin(t * 2 + i * .5) * min(3, lift * .4)
+            c.text(x + 2 + dx, y - n + i - lift, line, P.PANEL, P.MID, clip=w.lay.water)
+
+    yield from vignette(w, 13, draw)
+
+
+@egg("espresso", "Double shot", "decaf was never an option", dry=True, when=deep)
+def espresso(w):
+    x, lay = middle(w), w.lay
+    cup = S.Sprite([" .--------.", " |~~~~~~~~|_ ", " |  0xCA  | )", " |  0xFE  |/'", "  \\______/", " ========== "],
+                   [" wwwwwwwwww", " wnnnnnnnnww", " w  GGGG  w w", " w  GGGG  www", "  wwwwwwww", " ssssssssss"])
+    y = lay.bottom - lay.sand - cup.h
+    start = w.t
+    w.say("it's a pour over. i may have overdone the water.")
+    a = w.add(cup, x - 6, lay.surface - cup.h, z="front", bob=.25)
+    try:
+        while w.t - start < 12:
+            t = w.t - start
+            a.y = min(y, lay.surface - cup.h + (y - lay.surface + cup.h) * (t / 3) ** 2)
+            if t >= 3 and w.rng.random() < w.dt * 7:
+                w.bubs.letter(x + w.rng.uniform(-3, 3), y, w.rng.choice("~o01"), P.AMBER, w.rng.uniform(2, 5))
+            if t > 9:
+                a.y -= (t - 9) ** 2 * (y - lay.surface + cup.h) / 9
+            yield
+    finally:
+        a.alive = False
+
+
+@egg("meteor", "Perseids", "it rains stars under water", dry=True, when=deep)
+def meteor(w):
+    lay = w.lay
+    stars = [(w.rng.uniform(lay.x0, lay.x1 + 20), w.rng.uniform(0, 8), w.rng.uniform(6, 11),
+              w.rng.choice((P.CYAN, P.AMBER, P.GREEN))) for _ in range(28 * len(lay.panes))]
+    w.say("make a wish. fine, make twenty.")
+
+    def draw(c, t):
+        for x, start, speed, col in stars:
+            drop = (t - start) * speed
+            depth = lay.bottom - lay.sand - lay.surface
+            if 0 < drop < depth:
+                for j, ch in enumerate("*//:."):
+                    c.text(x - (drop - j) * 1.45, lay.surface + drop - j, ch, P.WHITE if not j else col,
+                           alpha=1 - j * .17, clip=lay.water)
+            elif depth <= drop < depth + 7:
+                r = drop - depth
+                for side in (-1, 1):
+                    c.text(x - depth * 1.45 + side * r, lay.surface + depth - .19 * r * (7 - r),
+                           "+", col, alpha=1 - r / 7, clip=lay.water)
+
+    yield from vignette(w, 9 + (lay.bottom - lay.surface) / 6, draw)
 
 
 def listing(book: Logbook) -> str:

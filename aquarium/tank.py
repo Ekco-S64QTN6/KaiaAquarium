@@ -253,6 +253,7 @@ class Tank:
         yy, xx = np.mgrid[0:lay.h, 0:lay.w].astype(np.float32)
         self.yy, self.xx = yy, xx
         self.depth = np.clip((yy - lay.surface) / max(1, lay.bottom - lay.surface), 0, 1)
+        self.shafts = np.zeros_like(self.depth)
         self.wavy = np.zeros(lay.w, int)
 
     def floor_at(self, x) -> int:
@@ -370,6 +371,7 @@ class Tank:
         u = self.xx[y0:y1, x0:x1] + (self.yy[y0:y1, x0:x1] - y0) * .55
         r = np.sin(u * .11 + t * .21) + np.sin(u * .047 - t * .13 + 1.7) + .6 * np.sin(u * .23 + t * .34)
         r = np.clip(r - .7, 0, None) * L.rays * (1 - .85 * d[..., 0]) * (1 - .7 * self.algae)
+        self.shafts[y0:y1, x0:x1] = r
         bg = bg + r[..., None] * (L.tint * np.float32((13, 24, 22)))
         c.bg[y0:y1, x0:x1] = bg
         # the surface: a line that rocks, and air above it

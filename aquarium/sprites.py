@@ -90,8 +90,27 @@ def frames(*pairs, **kw):
 
 
 # ---------------------------------------------------------------- the two she can't choose between
-NEON = frames((">=={°>", "rRCCes"), ("-=={°>", "rRCCes"), filled=False)
-EMBER = frames((">{{o>", "ooaea"), ("-{{o>", "ooaea"), filled=False)
+# Six columns at every phase, including when the forked tail is edge on.
+# The last row carries the eye, which stays still throughout the stroke.
+NEON = frames(*[(tail + "=={°>", "rRCCes") for tail in ">\\-/"], filled=False)
+NEON_FULL = frames(
+    (["  __", ">==(°>"], ["  bc", "rRCCes"]),
+    (["  __", "\\==(°>"], ["  cb", "rRCCes"]),
+    (["  __", "-==(°>"], ["  bb", "rRCCes"]),
+    (["  __", "/==(°>"], ["  bc", "rRCCes"]),
+    filled=False,
+)
+# From the cheek to a head-on glimpse. Keep the two eyes centred while
+# the stripe foreshortens. Formations still use the full one-row sprites.
+NEON_TURN = frames(
+    (["  _", ">=(°>"], ["  b", "rCCes"]),
+    ([" _", "-(°>"], [" b", "rCes"]),
+    ([" _", "°-°"], [" b", "sCs"]),
+    filled=False,
+)
+NEON_SMALL_TURN = frames((">=(°>", "rCCes"), ("-(°>", "rCes"), ("°-°", "sCs"), filled=False)
+EMBER_TURN = frames((">=o>", "roay"), ("(o>", "oay"), ("°-°", "yay"), filled=False)
+EMBER = frames(*[(tail + "=(o>", "roaye") for tail in ">/=\\"], filled=False)
 FRY = frames((">°", "ds"), ("-°", "ds"), filled=False)
 
 SHRIMP = frames((r"""

@@ -23,7 +23,8 @@ class School:
         self.p = np.column_stack([r.normal(cx, 9, n), r.normal(cy, 2.5, n)])
         self.v = np.column_stack([r.normal(speed * r.choice([-1, 1]), 1, n), r.normal(0, .3, n)])
         self.phase = r.uniform(0, 9, n)
-        self.face = np.ones(n, int)
+        self.face = np.where(self.v[:, 0] < 0, -1, 1)
+        self.turn = self.face.astype(float)
         self.goal, self.until = np.array([cx, cy]), 0.0
         self.seats = None
         self.z = 1
@@ -62,6 +63,7 @@ class School:
             self.p[near] += d[near] * min(1, dt * 6)
             turning = np.abs(self.v[:, 0]) > 1.6
             self.face = np.where(turning, np.sign(self.v[:, 0]).astype(int), np.where(near, 1, self.face))
+            self.turn[:] = self.face
             self.phase += dt * (1.4 + np.abs(self.v[:, 0]) * .5)
             return
         if w.t > self.until:
@@ -73,7 +75,11 @@ class School:
         cnt = np.maximum(near.sum(1), 1)[:, None]
         mid = (d * near[..., None]).sum(1) / cnt
         head = (self.v[None] * near[..., None]).sum(1) / cnt
-        close = np.clip(7.5 - dd, 0, None) * (dd > 1e-3)
+        close = np.maximum(7.5 - dd, 0)
+        if self.frames is S.NEON and w.big:
+            # Leave enough space for the extra row of blue above each tetra.
+            close += 6.5 * np.maximum(5.8 - dd, 0)
+        close *= dd > 1e-3
         away = -(d / dd[..., None] * close[..., None]).sum(1)
         g = (self.goal - self.p) * (1, 2)
         g /= np.maximum(np.hypot(g[:, 0], g[:, 1]), 1)[:, None]
@@ -83,7 +89,7 @@ class School:
             s = (self.p - (x, y)) * (1, 2)
             far = np.hypot(s[:, 0], s[:, 1]) + .1
             a += s / far[:, None] * (np.clip(r - far, 0, None) * force)[:, None]
-        for f in w.fish:                            # round the big ones, over or under
+        for f in w.swimmers:                            # round the big ones, over or under
             s = (self.p - (f.x, f.y)) / (f.wide / 2 + 6, f.h / 2 + 2)
             far = np.hypot(s[:, 0], s[:, 1]) + .05
             a += s / far[:, None] * (np.clip(1.15 - far, 0, None))[:, None] * (26, 44)
@@ -111,16 +117,32 @@ class School:
             self.p[:, k] = np.clip(self.p[:, k], lo - 3 * (k == 0), hi + 3 * (k == 0))
         turn = np.abs(self.v[:, 0]) > 1.1
         self.face[turn] = np.sign(self.v[turn, 0]).astype(int)
-        self.phase += dt * (2 + np.abs(self.v[:, 0]) * .7)
+        self.turn += np.clip(self.face - self.turn, -5 * dt, 5 * dt)
+        self.phase += dt * (2 + np.minimum(sp, 15) * .68)
 
     def draw(self, c):
         w = self.w
         clip = w.lay.water
+        # A blue streak above the red tail. Keep the one-row fish when they
+        # spell: the dots of a letter can be just one line apart.
+        frames = self.frames
+        turns = None
+        if self.seats is None:
+            if frames is S.NEON:
+                frames, turns = (S.NEON_FULL, S.NEON_TURN) if w.big else (S.NEON, S.NEON_SMALL_TURN)
+            elif frames is S.EMBER:
+                turns = S.EMBER_TURN
+        glow = 1.25 if self.seats is not None else self.glow
+        glint = glow * (.94 + .14 * np.cos(self.phase * .7 + self.p[:, 0] * .17))
         for i in range(len(self.p)):
-            f = self.frames[int(self.phase[i]) % len(self.frames)]
-            if self.face[i] * w.backwards < 0:
+            f = frames[int(self.phase[i]) % len(frames)]
+            facing = self.turn[i] if turns else self.face[i]
+            if turns and abs(facing) < .85:
+                f = turns[2 if abs(facing) < .22 else 1 if abs(facing) < .52 else 0]
+            if facing * w.backwards < 0:
                 f = f.flip()
-            c.stamp(f, self.p[i, 0] - f.w / 2, self.p[i, 1], w.light.tint, clip, 1 if self.seats is not None else w.others, 1.25 if self.seats is not None else self.glow)
+            c.stamp(f, self.p[i, 0] - f.w / 2, self.p[i, 1] - f.h + 1, w.light.tint,
+                    clip, 1 if self.seats is not None else w.others, glint[i])
 
 
 class Fish:
@@ -128,7 +150,7 @@ class Fish:
 
     def __init__(self, w, name, kind, speed=3.2, band=(.2, .75), z=1, flap=.5, pane=None):
         self.w, self.name, self.kind, self.speed, self.band, self.z, self.flap = w, name, kind, speed, band, z, flap
-        self.h, self.wide = kind.h - 2, kind.w - 2
+        self.h, self.wide = kind.height, kind.w - 2
         r, lay = w.rng, w.lay
         a, b = pane or (lay.x0, lay.x1)
         self.x, self.y = r.uniform(max(a, lay.x0) + 12, max(a + 13, min(b, lay.x1) - 12)), 0.0
@@ -137,6 +159,10 @@ class Fish:
         self.face = 1 if self.vx > 0 else -1
         self.goal, self.until, self.phase = (self.x, self.y), 0.0, r.random() * 9
         self.turn = float(self.face)  # 1 facing right, -1 left, between them on its way round
+        self.tail_turn = self.turn
+        self.pitch = 0.0
+        self.effort = 1.0
+        self.pause_until = 0.
         self.costume = None          # another kind it looks like for a while
         self.held = None             # (x, y): told where to be
         self.gone = False
@@ -149,7 +175,9 @@ class Fish:
     def step(self, dt):
         w, lay, r = self.w, self.w.lay, self.w.rng
         food = min(w.food, key=lambda b: abs(b.x - self.x) + 2 * abs(b.y - self.y), default=None) if w.food else None
-        hurry = 1.0
+        hurry, inspect = 1.0, 0.
+        if self.held or food or w.scares or self.costume:
+            self.pause_until = 0.
         if self.held:
             gx, gy = self.held
             hurry = 2.2
@@ -158,14 +186,26 @@ class Fish:
             if abs(gx - self.x) < self.wide / 2 + 1 and abs(gy - self.y) < self.h / 2 + .6:
                 w.eat(food)
         else:
-            if w.t > self.until or abs(self.goal[0] - self.x) < 3:
+            arrived = self.until > 0 and abs(self.goal[0] - self.x) < 3
+            if (arrived and not self.pause_until and self.name in ("betta", "gourami", "puffer")
+                    and not (food or w.scares or self.costume or w.eggs.on_stage()) and r.random() < .35):
+                self.pause_until = w.t + 2.6
+            if w.t < self.pause_until:
+                # Hover and look through the glass, braking with the side fins.
+                inspect = 1.
+            elif self.pause_until or w.t > self.until or arrived:
                 a, b = lay.x0 + self.wide / 2 + 2, lay.x1 - self.wide / 2 - 2
                 span = 90 if len(lay.panes) > 1 else 200
                 self.goal = (min(max(self.x + r.uniform(-span, span), a), max(a, b)), self._level())
                 self.until = w.t + r.uniform(6, 22)
+                if self.pause_until:
+                    self.face = 1 if self.goal[0] >= self.x else -1
+                    self.pause_until = 0.
             gx, gy = self.goal
         dx, dy = gx - self.x, gy - self.y
-        lim = self.speed * hurry * w.pace
+        # Each push of the tail gives a little forward impulse, then a glide.
+        pulse = 1 + .19 * math.sin(self.phase * math.tau * 2 - 1.2)
+        lim = self.speed * hurry * w.pace * pulse * (1 - inspect)
         want = max(-lim, min(lim, dx * (.9 if self.held else .5)))
         if self.held and abs(dx) < .6:
             want = 0
@@ -176,7 +216,7 @@ class Fish:
                 want += sx / far * (rad - far) * force * .5
                 self.vy += sy / far * (rad - far) * force * dt * .5
         if not self.held and self.costume is None:
-            for f in w.fish:                               # room for the others
+            for f in w.swimmers:                               # room for the others
                 if f is not self:
                     ax, ay = self.x - f.x, self.y - f.y
                     nx, ny = (self.wide + f.wide) / 2 + 3, (self.h + f.h) / 2 + 1
@@ -186,57 +226,79 @@ class Fish:
                         self.vy += math.copysign(k * 5, ay) * dt
         self.vx += (want - self.vx) * min(1, dt * (1.4 + hurry))
         self.vy += (max(-lim * .4, min(lim * .4, dy * .5)) - self.vy) * min(1, dt * 1.5)
-        self.x += self.vx * dt
+        forward = self.turn * math.copysign(1, self.vx)
+        self.x += self.vx * dt * (.28 + .72 * max(0, forward))
         self.y += self.vy * dt + math.sin(w.t * .8 + self.phase) * dt * .22
         lo, hi = lay.x0 + self.wide / 2, lay.x1 - self.wide / 2
         self.x = min(max(self.x, lo), max(lo, hi))
         self.y = min(max(self.y, lay.surface + w.tank.level + self.h / 2 + .6), lay.bottom - lay.sand + 1 - self.h / 2)
         if abs(self.vx) > .45:
             self.face = 1 if self.vx > 0 else -1
-        self.turn += max(-dt * 2.6, min(dt * 2.6, self.face - self.turn))
-        self.phase += dt * (self.flap + min(3, abs(self.vx)) * .16)
+        rate = dt * (1.55 + .32 * hurry) * (1.55 if w.scares else 1)
+        self.turn += max(-rate, min(rate, self.face * (1 - inspect) - self.turn))
+        self.tail_turn += (self.turn - self.tail_turn) * (1 - math.exp(-dt / .19))
+        # Lead a climb with the nose. Ease back to level as the fish coasts.
+        lift = -math.tanh(self.vy * 1.25) * min(.85, self.wide / 32)
+        self.pitch += (lift - self.pitch) * min(1, dt * 4)
+        # A kick as the fish accelerates out of a turn, then a slower glide.
+        cruise = max(self.speed, .1)
+        drive = math.hypot(self.vx, 2 * self.vy) / cruise
+        kick = abs(want - self.vx) / cruise + 2 * abs(self.turn - self.tail_turn)
+        self.effort += (min(2.5, drive + kick) - self.effort) * min(1, dt * 4)
+        self.phase += dt * (self.flap * .76 + .36 * self.effort)
         if r.random() < dt * .02:
             w.bubble(self.x + self.face * self.wide / 2, self.y)
 
     def draw(self, c):
-        w = self.w
-        k = self.costume or self.kind
-        way = math.copysign(max(.2, round(abs(self.turn) * 5) / 5), self.turn) * w.backwards
-        # half a cell at a time, both ways
-        X, Y = round((self.x - k.w / 2) * 2), round((self.y - k.h / 2) * 2)
-        f = k.picture(self.phase, way, X % 2 * 2, Y % 2 * 4)
-        x, y = X // 2, Y // 2
-        c.stamp(f, x, y, np.maximum(w.light.tint, .5), w.lay.water, w.others)
-        if w.hats and w.others > .9 and abs(way) > .5:
-            # Santa hats, in season
-            col = round(k.w / 2 + (k.mid - k.hat) * k.length / 4 * way)
-            near = np.abs(f.dx - col) <= 1
-            if near.any():
-                c.text(x + col - 1, y + f.dy[near].min() - 1, "o/\\" if way > 0 else "/\\o", P.RED, clip=w.lay.water)
+        draw_fish(self.w, c, self.costume or self.kind, self.x, self.y, self.phase,
+                  self.turn, self.tail_turn, self.pitch, self.effort)
+
+
+def draw_fish(w, c, k, x, y, phase, turn, tail_turn, pitch, effort):
+    way = round(math.sin(turn * math.pi / 2) * 32) / 32 * w.backwards
+    lag = way - math.sin(tail_turn * math.pi / 2) * w.backwards
+    lag = round(max(-.48, min(.48, lag)) * 24) / 24
+    stroke = round(min(1.25, .5 + .5 * effort) * 4) / 4
+    # Quarter cells. Keep offsets near the centre of the sprite and reuse
+    # the same cached samples when facing either way.
+    X, Y = round((x - k.w / 2) * 4), round((y - k.h / 2) * 4)
+    sign = 1 if way >= 0 else -1
+    dx, dy = sign * ((sign * X + 1) % 4 - 1), (Y + 1) % 4 - 1
+    f = k.picture(phase, way, dx, dy * 2, round(pitch * 6) / 6, lag, stroke)
+    x, y = (X - dx) // 4, (Y - dy) // 4
+    # The same shafts of light that move through the water cross the scales.
+    # Transparent fin edges pick up very little of the reflected light.
+    beams = w.tank.shafts[np.clip(y + f.dy, 0, c.h - 1), np.clip(x + f.dx, 0, c.w - 1)]
+    tint = np.maximum(w.light.tint, .5) * (1 + .18 * beams * f.solid)[:, None]
+    c.stamp(f, x, y, tint, w.lay.water, w.others)
+    if w.hats and w.others > .9 and abs(way) > .5:
+        # Santa hats, in season
+        col = round((k.w - 1) / 2 + dx / 4 + (k.mid - k.hat) * k.length / 4 * way)
+        near = np.abs(f.dx - col) <= 1
+        if near.any():
+            c.text(x + col - 1, y + f.dy[near].min() - 1, "o/\\" if way > 0 else "/\\o", P.RED, clip=w.lay.water)
 
 
 class Loach:
     """A kuhli loach: a banded noodle that follows its own nose. Day is for hiding, night is for the sand."""
-    BAND = [P.rgb("ffab54")] * 2 + [P.rgb("6b3b22")] * 2
+    BAND = (P.rgb("ffab54"), P.rgb("ffda86"), P.rgb("995441"), P.rgb("995441"))
     LONG = 14
 
     def __init__(self, w, x):
         self.w, self.x = w, x
         self.dir = w.rng.choice((-1, 1))
         self.y = w.tank.floor_at(x) - 1.0
-        self.trail = deque([(x - i * self.dir, self.y) for i in range(self.LONG * 3)], maxlen=self.LONG * 3)
+        self.trail = deque(((x - .5 * i * self.dir, self.y) for i in range(self.LONG * 2)), maxlen=self.LONG * 2)
         self.mode, self.until, self.phase = "crawl", 0.0, w.rng.random() * 9
         self.held = None
-        self.travel = 0.0
-        self.home = None
 
     def _think(self):
         w, r = self.w, self.w.rng
         k = r.random()
-        if k < (.55 if w.light.night else .22):
-            self.mode, self.until = "crawl", w.t + r.uniform(4, 12)
-        elif k < .04:
+        if k < .04:
             self.mode, self.until = "dance", w.t + r.uniform(3, 6)       # up the glass, for no reason
+        elif k < (.59 if w.light.night else .26):
+            self.mode, self.until = "crawl", w.t + r.uniform(4, 12)
         else:
             self.mode, self.until = "rest", w.t + r.uniform(3, 16)
         if r.random() < .3:
@@ -266,31 +328,35 @@ class Loach:
             self.dir = 1
         elif self.x > lay.x1 - 5:
             self.dir = -1
-        if speed:
-            self.x += self.dir * speed * dt * w.pace
-            base = w.tank.floor_at(self.x) - 1
-            up = 0.0
-            if self.mode == "dance" and not self.held:
-                up = 5 + 5 * math.sin(self.phase * .33)
-            target = base - up - (.55 + .55 * math.sin(self.phase))
-            self.y += (target - self.y) * min(1, dt * 5)
-            hx, hy = self.trail[0]
-            if abs(self.x - hx) + abs(self.y - hy) >= .5:
-                self.trail.appendleft((self.x, self.y))
+        self.x += self.dir * speed * dt * w.pace
+        base = w.tank.floor_at(self.x) - 1
+        up = 5 + 5 * math.sin(self.phase * .33) if self.mode == "dance" and not self.held else 0
+        target = base - up - (.55 + .55 * math.sin(self.phase) if speed else 0)
+        self.y += (max(lay.surface + w.tank.level + 1, target) - self.y) * min(1, dt * 5)
+        # Lay down a point every half column, even in a sprint. A row is
+        # twice as tall. Counting frames instead makes a fast loach come apart.
+        hx, hy = self.trail[0]
+        dx, dy = self.x - hx, self.y - hy
+        distance = math.hypot(dx, dy * 2)
+        for i in range(1, int(distance * 2) + 1):
+            f = i / (distance * 2)
+            self.trail.appendleft((hx + f * dx, hy + f * dy))
 
     def draw(self, c):
         w = self.w
-        pts = list(self.trail)[::2][:self.LONG]
+        pts = [(self.x, self.y), *list(self.trail)[1::2]]
         xs, ys = [round(p[0]) for p in pts], [round(p[1]) for p in pts]
-        k = np.float32(w.light.tint) * .72
+        k = np.maximum(w.light.tint, .65)
         clip = w.lay.water
         for i in range(len(pts) - 1, 0, -1):
             dy, dx = ys[i - 1] - ys[i], xs[i - 1] - xs[i]
-            ch = ("/" if dx * dy < 0 else "\\") if dy else "=" if i < len(pts) - 2 else "-"
-            c.text(xs[i], ys[i], ch, np.float32(self.BAND[i % 4]) * k * 1.05, clip=clip)
-        right = len(xs) < 2 or xs[0] >= xs[1] if xs[0] != xs[min(1, len(xs) - 1)] else self.dir > 0
-        c.text(xs[0], ys[0], "o", np.float32(self.BAND[0]) * k * 1.1, clip=clip)
-        c.text(xs[0] + (1 if right else -1), ys[0], "<" if right else ">", np.float32(self.BAND[0]) * k * .8, clip=clip)
+            ch = ("|" if not dx else "/" if dx * dy < 0 else "\\") if dy else "="
+            if i >= self.LONG - 2 and not dy:
+                ch = "~" if i == self.LONG and math.sin(self.phase) > 0 else "-"
+            colour = np.float32(self.BAND[i % 4]) * k
+            c.text(xs[i], ys[i], ch, colour, colour * .22, clip=clip)
+        c.text(xs[0], ys[0], "o", np.float32(self.BAND[1]) * k, P.PANEL, clip=clip)
+        c.text(xs[0] + self.dir, ys[0], ">" if self.dir > 0 else "<", np.float32(self.BAND[0]) * k, clip=clip)
 
 
 class Shrimp:

@@ -13,14 +13,19 @@ from pathlib import Path
 
 from . import palette as P
 from .eggs import EGGS, Logbook, default_book, listing
+from .fishes import BETTAS
 from .screen import Canvas, Painter, Terminal
+from .species import SPECIES
 from .world import World
 
 HERE = Path(__file__).resolve().parent
 HELP = ["KAIA // AQUARIUM", "",
         "space  feed them          t  tap the glass", "l      on to the next     b  bubbles",
         "       light              g  the logbook", "e      a surprise         q  leave",
-        "0      no fish, as at     :  type something", "       home                  click things"]
+        "v      next visitor       i  identify visitor",
+        "V      field guide       <>  page through lists",
+        "0      no fish, as at     :  type something", "       home                  click things",
+        "", ":visit crown    invite a copper crowntail"]
 KONAMI = ["up", "up", "down", "down", "left", "right", "left", "right", "b", "a"]
 ALIAS = {"kaia": "signature", "pixel": "rounds", "disco": "afterhours", "party": "afterhours", "flip": "octahedron", "feed": "feeding",
          "penguin": "tux", "linux": "tux", "sub": "astra", "shark": "fin", "moo": "cow", "fortune": "wanda", "love": "heart",
@@ -73,6 +78,7 @@ class App:
         self.history: list[str] = []
         self.typing: str | None = None
         self.panel: str | None = None
+        self.page = 0
         self.quiet = False
 
     def panes(self, w, h):
@@ -82,7 +88,10 @@ class App:
 
     def build(self, w, h):
         a = self.a
-        self.w = World(w, h, self.panes(w, h), self.seed, self.phase, 86400 if a.clock else a.day * 60, self.fish, self.book, load=loadavg(), room=a.room)
+        self.w = World(w, h, self.panes(w, h), self.seed, self.phase, 86400 if a.clock else a.day * 60,
+                       self.fish, self.book, load=loadavg(), room=a.room, tour=a.tour, betta=a.betta)
+        if a.visit:
+            self.w.visitors.invite(a.visit)
         self.c, self.painter = Canvas(w, h), Painter()
         for e in a.egg or ():
             self.w.eggs.start(e)
@@ -166,8 +175,12 @@ class App:
             self.tell("up up down down. of course.")
             w.eggs.start("afterhours") if w.big and not w.eggs.on_stage() else w.eggs.surprise()
             return True
-        if self.panel and k in ("esc", "q", "?", "h", "g"):
+        if self.panel and k in ("left", "right", "<", ">"):
+            self.page += 1 if k in ("right", ">") else -1
+            return True
+        if self.panel and k in ("esc", "q", "?", "h", "g", "V"):
             self.panel = None
+            self.page = 0
             return True
         if k in ("q", "esc"):
             return False
@@ -183,6 +196,18 @@ class App:
             w.burst(w.rng.uniform(w.lay.x0 + 10, w.lay.x1 - 10), w.lay.bottom - w.lay.sand - 1, 40, 5)
         elif k == "e":
             w.eggs.surprise()
+        elif k == "v":
+            self.invite()
+        elif k == "V":
+            self.panel = "visitors"
+        elif k == "i":
+            guest = w.visitors.current
+            if guest:
+                self.tell(f"{guest.spec.name.lower()}. just passing through.")
+            elif w.big and w.stocked:
+                self.tell(f"the regular is a {SPECIES[w.visitors.resident].name.lower()}.")
+            else:
+                self.tell("no visitors right now.")
         elif k == "0":
             self.fish, self.phase = not self.fish, w.light.phase
             self.build(w.lay.w, w.lay.h)
@@ -205,6 +230,13 @@ class App:
         else:
             w.pop((w.lay.w - len(words)) // 2 - 2, w.lay.bottom - 5, [words], 4, P.GREEN)
 
+    def invite(self, key=None):
+        if key and key not in SPECIES:
+            self.tell("try :visit crown or :visit discus.")
+            return
+        name = self.w.visitors.invite(key)
+        self.tell(f"coming up. {name.lower()}." if name else "visitors need a stocked tank at least 48 by 14.")
+
     def command(self, s: str) -> bool:
         w = self.w
         if s in ("q", "q!", "wq", "x", "quit", "exit"):
@@ -217,6 +249,10 @@ class App:
             w.light.phase = PARTS[word]
         elif word == "help":
             self.panel = "help"
+        elif word == "visitors":
+            self.panel = "visitors"
+        elif word == "visit":
+            self.invite(s[5:].strip() or None)
         elif word in REPLIES:
             self.tell(REPLIES[word])
         elif id in EGGS:
@@ -259,17 +295,32 @@ class App:
         if self.typing is not None:
             c.text(0, y, (":" + self.typing + ("█" if self.w.t % 1 < .55 else " ")).ljust(c.w), P.GREEN, P.scale(P.PANEL, .9))
         if self.panel:
-            rows = HELP if self.panel == "help" else listing(self.book).split("\n")
-            high = c.h - 4
-            cols = -(-len(rows) // high)
-            rows = [r.ljust(66) for r in rows]
-            lines = ["".join(rows[i + k * high] if i + k * high < len(rows) else " " * 66 for k in range(cols)) for i in range(min(high, len(rows)))]
+            if self.panel == "visitors":
+                rows = ["KAIA // FIELD GUIDE    :visit NAME", ""]
+                rows += [f"{key:<11} {spec.name}" for key, spec in SPECIES.items()]
+            else:
+                rows = HELP if self.panel == "help" else listing(self.book).splitlines()
+            high = max(1, c.h - 4)
+            width = max(map(len, rows)) + 2
+            cols = max(1, (c.w - 4) // width)
+            if len(rows) > cols * high:
+                high = max(1, high - 1)
+                pages = -(-len(rows) // (cols * high))
+                self.page %= pages
+                start = self.page * cols * high
+                rows = rows[start:start + cols * high]
+            else:
+                pages = 1
+            rows = [r.ljust(width) for r in rows]
+            lines = ["".join(rows[i::high]) for i in range(min(high, len(rows)))]
+            if pages > 1:
+                lines.append(f"<  {self.page + 1}/{pages}  >")
             wide = min(c.w - 4, max(len(l.rstrip()) for l in lines))
             x, y = (c.w - wide - 4) // 2, max(0, (c.h - len(lines) - 2) // 2)
             bg = P.scale(P.PANEL, .8)
             c.text(x, y, "." + "-" * (wide + 2) + ".", P.GREEN, bg)
             for i, l in enumerate(lines):
-                c.text(x, y + 1 + i, "| " + l[:wide].ljust(wide) + " |", P.TEXT if "[x]" in l or self.panel == "help" else P.DIM, bg)
+                c.text(x, y + 1 + i, "| " + l[:wide].ljust(wide) + " |", P.TEXT if "[x]" in l or self.panel != "log" else P.DIM, bg)
             c.text(x, y + 1 + len(lines), "`" + "-" * (wide + 2) + "'", P.GREEN, bg)
 
 
@@ -318,6 +369,10 @@ def main(argv=None) -> int:
     ap.add_argument("--play", action="store_true", help="over the whole desktop, as the screensaver: any key ends it")
     ap.add_argument("--saver", action="store_true", help="in this terminal, but any key ends it")
     ap.add_argument("--empty", action="store_true", help="no fish, as it is at home")
+    ap.add_argument("--visitors", action="store_true", help="list visiting fish and betta styles")
+    ap.add_argument("--visit", choices=SPECIES, metavar="NAME", help="invite this fish first (see --visitors)")
+    ap.add_argument("--betta", choices=BETTAS, metavar="STYLE", help="choose the resident betta in a large tank")
+    ap.add_argument("--tour", action="store_true", help="show each visitor in turn, with names and shorter crossings")
     ap.add_argument("--room", action="store_true", help="with the room around it: her window, Pixel, and what she says")
     ap.add_argument("--day", type=float, default=20, metavar="MIN", help="minutes a day in the tank takes (20)")
     ap.add_argument("--clock", action="store_true", help="the tank keeps real time instead")
@@ -341,6 +396,9 @@ def main(argv=None) -> int:
     for e in a.egg or ():
         if e not in EGGS:
             ap.error(f"no such thing as {e!r} (see --spoilers)")
+    if a.visitors:
+        print("\n".join(f"{key:<12} {spec.name}" for key, spec in SPECIES.items()))
+        return 0
     if a.log:
         print(listing(Logbook(default_book())))
         return 0
