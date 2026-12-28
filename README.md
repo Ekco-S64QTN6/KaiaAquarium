@@ -66,6 +66,12 @@ A large tank picks one resident betta and leaves its look out of the rotation.
 `--betta` sets that choice. Visitors need at least 48 columns per pane and 14 rows
 of water. A resident betta needs 100 columns and 26 rows. `--empty` keeps both away.
 
+The number of residents depends on the water available. At 192 by 54 there are
+24 neons, 7 embers, 5 fry, 5 larger fish and a loach. Across two screens that size
+the tank shares 36 neons, 10 embers, 5 fry, 8 larger fish and one loach.
+The schools look for open water on either side of the seam. Use `--panes 2` to
+set the number of screens yourself.
+
 `--tour` shows all 22 designs with their names, speeds up crossings, and pauses
 automatic surprises. You can still request one with `e` or type its name after `:`.
 Use `--visit` to pick the first visitor in either mode. For a close look at the artwork,
@@ -86,6 +92,7 @@ and when music is playing the air stones dance to it (through `cava`, if it is i
 There are 63 surprises. One turns up every half minute or so, the ones that haven't been seen
 yet more often, and a few keep an appointment or a date. What has been seen is written in the
 logbook, `~/.local/state/kaia-aquarium/logbook.json`. `--spoilers` lists them all.
+When the neons spell something, bubbles fill in the dots they can't cover.
 
 ## As the screensaver
 

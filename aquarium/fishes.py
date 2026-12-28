@@ -209,6 +209,12 @@ class Kind:
         self.tangent = radius * np.where(self.rear < .85, 2 * self.rear / .85, 1)
         self.paddle = (self.mat == PECTORAL) * self.along
         self.far_fin = np.flatnonzero(self.mat == PECTORAL)
+        self.samples = np.arange(len(self.x))
+        # Sample locations within the character grid never change with pose.
+        y, x = np.divmod(np.arange(self.w * SX * self.h * SY), self.w * SX)
+        self.cell = y // SY * self.w + x // SX
+        self.sub_x, self.sub_y = (x % SX + .5) / SX, (y % SY + .5) / SY
+        self.sub_cell = y % SY * SX + x % SX
 
     def picture(self, phase, turn=1.0, ox=0, oy=0, pitch=0, lag=0, stroke=1) -> Sprite:
         """Tail phase, yaw, sample offsets, nose lift, trailing yaw and kick strength."""
@@ -278,7 +284,10 @@ class Kind:
             fy = np.floor(level + y[far] * L - pitch * SY * opposite / self.mid).astype(int)
             inside = (fx >= SX) & (fx < W - SX) & (fy >= 0) & (fy < H - SY)
             keep[fy[inside] * W + fx[inside]] = far[inside]
-        keep[Y[ok] * W + X[ok]] = np.flatnonzero(ok)
+        if ok.all():
+            keep[Y * W + X] = self.samples
+        else:
+            keep[Y[ok] * W + X[ok]] = np.flatnonzero(ok)
         j = np.flatnonzero(keep >= 0)
         k = keep[j]
         s = self._ink(j, k, wave[k], flutter[k], centre, level, wide, pitch / self.mid, t, turn, lag, facing)
@@ -322,8 +331,7 @@ class Kind:
     def _ink(self, j, k, wave, flutter, centre, level, wide, slope, t, turn, lag, facing):
         """Ink the silhouette, fin rays and scales separately. A cell is twice as tall as it is wide."""
         w, h, L = self.w, self.h, self.length
-        y, x = np.divmod(j, w * SX)
-        cell = y // SY * w + x // SX
+        cell = self.cell[j]
         count = np.bincount(cell, minlength=h * w)
         on = np.flatnonzero(count >= 3)
         size = count[on]
@@ -332,12 +340,14 @@ class Kind:
             return np.bincount(cell, v, minlength=h * w)[on] / size
 
         mat = self.mat[k]
-        pigment = self.col[k]
         if facing:
             # Body points occupy one contiguous sheet.
             skin = mat == BODY
+            pigment = self.col[k]
             pigment[skin] += facing * (self.cheeks[k[skin] - self.body[0]] - pigment[skin])
-        dye = np.column_stack([mean(c) for c in pigment.T])
+            dye = np.column_stack([mean(c) for c in pigment.T])
+        else:
+            dye = np.column_stack([mean(c[k]) for c in self.col.T])
         body = mean(mat == BODY) > .46
         thread = mean(mat == THREAD) > .32
         pectoral = mean(mat == PECTORAL) > .45
@@ -368,7 +378,7 @@ class Kind:
         row = np.floor(v * L / SY).astype(int)
         column = np.floor(u * L / SX + .5).astype(int)
         ch[body] = _scales(self.pattern, dye, u, v, row, column)[body]
-        edge, contour = _outline(count.reshape(h, w), on, mean, x, y, body)
+        edge, contour = _outline(count.reshape(h, w), on, mean(self.sub_x[j]), mean(self.sub_y[j]), body)
         ch[edge] = contour[edge]
         ch[pectoral] = codes(r"=\|/")[direction[pectoral]]
         if facing > .55:
@@ -383,7 +393,7 @@ class Kind:
         if thread.any():
             # Match thin streamers and whiskers to the font's actual strokes.
             masks = np.zeros((h * w, SY * SX), np.float32)
-            masks[cell, y % SY * SX + x % SX] = 1
+            masks[cell, self.sub_cell[j]] = 1
             ch[thread] = _CODE[(masks[on[thread]] @ _UNIT.T).argmax(1)]
         s.ch = ch
         # A narrow band of reflected light travels down the shoulder. The pattern
@@ -446,13 +456,13 @@ def _scales(pattern, dye, u, v, row, column):
     return scales
 
 
-def _outline(count, on, mean, x, y, body):
+def _outline(count, on, mx, my, body):
     # At the outline the centroid of the ink tells us which side faces the water.
     size = count.ravel()[on]
     # Let fin rays run to their ends. Only a sliver of fin needs a contour.
     edge = size < np.where(body, .71, .30) * SX * SY
-    mx = mean(x % SX + .5) / SX - .5
-    my = mean(y % SY + .5) / SY - .5
+    mx -= .5
+    my -= .5
     # Neighbouring cells disambiguate a thin tip from a tall, nearly vertical edge.
     dy, dx = np.gradient(count / (SX * SY))
     mx += dx.ravel()[on] * .55

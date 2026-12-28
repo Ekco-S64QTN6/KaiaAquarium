@@ -136,7 +136,7 @@ class Visitors:
     def draw(self, c):
         if self.current:
             self.current.draw(c)
-            if self.tour and self.w.others > .9:
+            if self.tour:
                 lay = self.w.lay
                 label = f" {self.current.key} / {self.current.spec.name} "
                 c.text(lay.x0 + 1, lay.bottom - 2, label, P.GREEN, P.PANEL, clip=lay.water)

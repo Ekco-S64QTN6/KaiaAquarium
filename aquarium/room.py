@@ -70,10 +70,11 @@ class Room:
     def __init__(self, w):
         self.w, lay = w, w.lay
         self.neon, self.pixel = Neon(w.rng), Pixel(w)
-        yy, xx = np.mgrid[0:lay.h, 0:lay.w].astype(np.float32)
-        dx = np.maximum(np.maximum(lay.x0 - xx, xx - lay.x1), 0)
-        dy = np.maximum(np.maximum(lay.top - yy, yy - lay.bottom), 0) * 2
-        self.glow = np.exp(-np.hypot(dx, dy) / 11)[..., None]
+        if lay.room:
+            yy, xx = np.ogrid[:lay.h, :lay.w]
+            dx = np.maximum(np.maximum(lay.x0 - xx, xx - lay.x1), 0)
+            dy = np.maximum(np.maximum(lay.top - yy, yy - lay.bottom), 0) * 2
+            self.glow = np.exp(-np.hypot(dx, dy) / 11).astype(np.float32)[..., None]
         self.scrub = 0.0            # the list: which box she has ticked, for now
         self.ticked = None
         self.fireworks: list = []
@@ -83,6 +84,10 @@ class Room:
         self.pixel.step(dt)
 
     def draw_back(self, c):
+        if not self.w.lay.room:
+            # The water will write every background cell.
+            c.ch.fill(32)
+            return
         L = self.w.light
         c.clear(P.BG)
         c.bg += self.glow * (L.top * .55 + np.float32((2, 5, 5)))

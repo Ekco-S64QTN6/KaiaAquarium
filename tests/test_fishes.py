@@ -5,6 +5,8 @@ from unittest.mock import patch
 import numpy as np
 
 from aquarium import fishes as F
+from aquarium import sprites as S
+from aquarium.life import Flake
 from aquarium.screen import Canvas
 from aquarium.world import World
 
@@ -101,6 +103,55 @@ class Shapes(unittest.TestCase):
 
 
 class Swimming(unittest.TestCase):
+    def test_stocking_scales_with_water_and_leaves_room_for_a_guest(self):
+        for width, height, panes, tetras, larger in (
+            (80, 24, 1, 14, 2), (100, 26, 1, 16, 3), (192, 54, 1, 31, 5),
+            (384, 54, 2, 46, 8), (512, 80, 2, 46, 8),
+        ):
+            with self.subTest(width=width, height=height):
+                w = World(width, height, panes, seed=7)
+                self.assertLessEqual(sum(len(s) for s in w.schools if s.frames is not S.FRY), tetras)
+                self.assertLessEqual(len(w.fish), larger)
+                self.assertEqual(sum(f.name == "betta" for f in w.fish), int(w.big))
+                self.assertTrue(any(f.name == "puffer" for f in w.fish))
+                for s in w.schools:
+                    self.assertTrue(np.all((s.p[:, 0] >= s.pane[0]) & (s.p[:, 0] < s.pane[1])))
+                w.visitors.invite()
+                w.visitors.step(.05)
+                self.assertEqual(len(w.swimmers), len(w.fish) + 1)
+
+    def test_large_fish_make_room_and_schools_can_cross_the_seam(self):
+        w = World(384, 54, 2, seed=3, phase=.5, tour=True)
+        w.visitors.next_at = 1e9
+        first, second = w.fish[:2]
+        first.x, first.y = 100, 18
+        second.x, second.y = 105, 20
+        school = w.neons
+        school.p[:, 0] += 187 - school.p[:, 0].mean()
+        school.goal[:] = 260, 20
+        school.until = 12
+        for _ in range(100):
+            w.step(.1)
+        self.assertGreater(school.p[:, 0].mean(), 192)
+        self.assertTrue(abs(first.x - second.x) > 20 or abs(first.y - second.y) > 10)
+
+    def test_two_tetras_cannot_eat_a_distant_flake_by_mistake(self):
+        w = World(192, 54, seed=2)
+        w.neons.p[:] = (30, 12)
+        far = Flake(150, 40, w.rng)
+        w.food = [Flake(30, 12, w.rng), far]
+        w.neons.step(.05)
+        self.assertEqual(w.food, [far])
+
+    def test_bubble_capacity_is_reusable_after_a_burst(self):
+        w = World(80, 24, seed=1, fish=False)
+        w.bubble(15, 15, 4)
+        w.burst(21, 0, 800, spread=0)
+        self.assertEqual(len(w.bubs.b), 700)
+        w.bubs.step(.1)
+        w.bubble(28, 16, 3)
+        np.testing.assert_allclose(w.bubs.b[:, :3], [[15, 14.6, 4], [28, 16, 3]])
+
     def test_a_betta_pauses_and_then_leaves_the_glass(self):
         w = World(192, 54, seed=2, phase=.5)
         f = next(f for f in w.fish if f.name == "betta")

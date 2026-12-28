@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import random
 import re
@@ -94,7 +95,8 @@ class App:
             self.w.visitors.invite(a.visit)
         self.c, self.painter = Canvas(w, h), Painter()
         for e in a.egg or ():
-            self.w.eggs.start(e)
+            if not self.w.eggs.start(e):
+                self.tell(f"{e} can't happen in this tank right now.")
 
     def run(self) -> int:
         a = self.a
@@ -127,9 +129,12 @@ class App:
                     now = time.monotonic()
                     if now < due:
                         continue
-                    due = max(due + frame, now)          # late is late: no catching up
-                    if term.size() != size:
-                        size = term.size()
+                    due += frame
+                    if due <= now:  # Resuming after a stall shouldn't cause a burst of frames.
+                        due = now + frame
+                    current = term.size()
+                    if current != size:
+                        size = current
                         self.phase = self.w.light.phase
                         term.write(b"\x1b[2J")
                         self.build(*size)
@@ -256,11 +261,8 @@ class App:
         elif word in REPLIES:
             self.tell(REPLIES[word])
         elif id in EGGS:
-            e = EGGS[id]
-            if (e.stage and w.eggs.on_stage()) or (e.when and not e.when(w) and id != "feeding") or (not w.stocked and not e.dry):
+            if not w.eggs.start(id):
                 self.tell("not right now.")
-            else:
-                w.eggs.start(id)
         else:
             self.tell(f"{word}: command not found. fish: also not found.")
         return True
@@ -391,8 +393,10 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=30, help="how long, for --clip")
     ap.add_argument("--size", default="192x54", help="columns by rows, for --still and --clip")
     a = ap.parse_args(argv)
-    if a.day <= 0 or a.fps <= 0:
-        ap.error("--day and --fps must be more than nothing")
+    if not all(math.isfinite(v) and v > 0 for v in (a.day, a.fps)):
+        ap.error("--day and --fps must be finite and positive")
+    if a.panes is not None and a.panes < 1:
+        ap.error("--panes must be positive")
     for e in a.egg or ():
         if e not in EGGS:
             ap.error(f"no such thing as {e!r} (see --spoilers)")
@@ -406,6 +410,8 @@ def main(argv=None) -> int:
         print("\n".join(f"{e.id:<12} {e.title}" for e in EGGS.values()))
         return 0
     if a.still or a.clip:
+        if not re.fullmatch(r"[1-9]\d*[xX][1-9]\d*", a.size):
+            ap.error("--size must be columns by rows, like 192x54")
         a.no_log = True
         return film(a)
     if a.play:

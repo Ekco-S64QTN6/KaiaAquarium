@@ -18,30 +18,53 @@ class School:
     def __init__(self, w, frames, n, pane, speed=8.0, band=(.12, .7), glow=.95):
         self.w, self.frames, self.speed, self.band, self.pane, self.glow = w, frames, speed, band, pane, glow
         r, lay = w.nprng, w.lay
-        cx = r.uniform(pane[0] + 20, max(pane[0] + 21, pane[1] - 20))
-        cy = lay.surface + (lay.bottom - lay.surface) * r.uniform(*band)
-        self.p = np.column_stack([r.normal(cx, 9, n), r.normal(cy, 2.5, n)])
+        self.goal = self._destination(*pane)
+        cx, cy = self.goal
+        # Try a few nearby spots per fish so even the first frame has space
+        # between neighbours. Keep the whole school inside its starting pane.
+        xs = np.clip(r.normal(cx, 12, (n, 8)), pane[0] + 3, pane[1] - 3)
+        ys = np.clip(r.normal(cy, 3.5, (n, 8)), lay.surface + 2, lay.bottom - lay.sand - 1)
+        self.p = np.empty((n, 2))
+        for i in range(n):
+            dx = xs[i] - self.p[:i, 0, None]
+            dy = ys[i] - self.p[:i, 1, None]
+            spacing = np.hypot(dx, dy * 3).min(axis=0, initial=8)
+            j = spacing.argmax()
+            self.p[i] = xs[i, j], ys[i, j]
         self.v = np.column_stack([r.normal(speed * r.choice([-1, 1]), 1, n), r.normal(0, .3, n)])
         self.phase = r.uniform(0, 9, n)
         self.face = np.where(self.v[:, 0] < 0, -1, 1)
         self.turn = self.face.astype(float)
-        self.goal, self.until = np.array([cx, cy]), 0.0
+        self.until = 0.0
         self.seats = None
-        self.z = 1
-        self.roam = True             # free to swim over to the other monitor
 
     def __len__(self):
         return len(self.p)
 
-    def _new_goal(self):
+    def _destination(self, a, b):
+        """Give neighbouring shoals different destinations, even across panes."""
         w, lay, r = self.w, self.w.lay, self.w.nprng
-        a, b = (lay.x0, lay.x1) if self.roam else self.pane
-        a, b = max(a, lay.x0) + 10, min(b, lay.x1) - 10
-        x = r.uniform(a, max(a + 1, b))
-        if self.roam and len(lay.panes) > 1:      # not the whole length every time
-            x = np.clip(self.goal[0] + r.normal(0, 70), a, b)
-        self.goal = np.array([x, lay.surface + 2 + (lay.bottom - lay.sand - lay.surface - 3) * r.uniform(*self.band)])
-        self.until = w.t + r.uniform(5, 14)
+        margin = min(22, (b - a) * .22)
+        top = lay.surface + 2 + w.tank.level
+        depth = max(0, lay.bottom - lay.sand - 1 - top)
+        others = [s for s in w.schools if s is not self]
+        best = -1
+        for _ in range(8):
+            x = r.uniform(a + margin, b - margin)
+            y = top + depth * r.uniform(*self.band)
+            space = math.inf
+            for school in others:
+                sx, sy = school.goal
+                # Prefer different stretches of glass for the two big shoals.
+                if self.frames is school.frames is S.NEON:
+                    space = min(space, abs(x - sx) * .5)
+                else:
+                    space = min(space, math.hypot(x - sx, 3 * (y - sy)))
+            if space > best:
+                best, goal = space, (x, y)
+                if best >= 70:
+                    break
+        return np.array(goal)
 
     def step(self, dt):
         w, lay = self.w, self.w.lay
@@ -67,32 +90,44 @@ class School:
             self.phase += dt * (1.4 + np.abs(self.v[:, 0]) * .5)
             return
         if w.t > self.until:
-            self._new_goal()
+            cx = self.p[:, 0].mean()
+            self.goal = self._destination(max(lay.x0, cx - 120), min(lay.x1, cx + 120))
+            self.until = w.t + w.nprng.uniform(5, 14)
         q = self.p * (.72, 2)                       # a row is twice as tall as a column is wide, and a fish is long
         d = q[None] - q[:, None]
         dd = np.hypot(d[..., 0], d[..., 1]) + 1e-6
         near = (dd < 26) & (dd > 1e-3)
         cnt = np.maximum(near.sum(1), 1)[:, None]
-        mid = (d * near[..., None]).sum(1) / cnt
-        head = (self.v[None] * near[..., None]).sum(1) / cnt
+        mid = np.einsum("ij,ijk->ik", near, d) / cnt
+        head = (near @ self.v) / cnt
         close = np.maximum(7.5 - dd, 0)
         if self.frames is S.NEON and w.big:
             # Leave enough space for the extra row of blue above each tetra.
             close += 6.5 * np.maximum(5.8 - dd, 0)
         close *= dd > 1e-3
-        away = -(d / dd[..., None] * close[..., None]).sum(1)
+        away = -np.einsum("ij,ijk->ik", close / dd, d)
         g = (self.goal - self.p) * (1, 2)
         g /= np.maximum(np.hypot(g[:, 0], g[:, 1]), 1)[:, None]
         a = mid * .16 + (head - self.v * (cnt > 1)) * .5 + away * .75 + g * (4.2, 2.0)
         a += w.nprng.normal(0, 1.8, (n, 2)) * (1, .7)
+        # Separate shoals can pass one another without merging into a single mass.
+        for school in w.schools:
+            if school is self:
+                continue
+            s = (self.p - school.p.mean(0)) * (1, 2)
+            far = np.hypot(s[:, 0], s[:, 1]) + .1
+            a += s * (np.maximum(0, 24 - far) / far * .55)[:, None]
         for x, y, r, force in w.scares:
             s = (self.p - (x, y)) * (1, 2)
             far = np.hypot(s[:, 0], s[:, 1]) + .1
             a += s / far[:, None] * (np.clip(r - far, 0, None) * force)[:, None]
-        for f in w.swimmers:                            # round the big ones, over or under
-            s = (self.p - (f.x, f.y)) / (f.wide / 2 + 6, f.h / 2 + 2)
-            far = np.hypot(s[:, 0], s[:, 1]) + .05
-            a += s / far[:, None] * (np.clip(1.15 - far, 0, None))[:, None] * (26, 44)
+        obstacles = w.obstacles
+        if obstacles:                                   # round the big ones, over or under
+            centres = [(f.x, f.y) for f in obstacles]
+            radii = [(f.wide / 2 + 7, f.h / 2 + 3) for f in obstacles]
+            s = (self.p[:, None] - centres) / radii
+            far = np.hypot(s[..., 0], s[..., 1]) + .05
+            a += np.einsum("ij,ijk->ik", np.maximum(1.2 - far, 0) / far, s) * (26, 44)
         if w.food:
             f = np.array([(b.x, b.y) for b in w.food])
             s = (f[None] - self.p[:, None]) * (1, 2)
@@ -100,8 +135,9 @@ class School:
             j = far.argmin(1)
             m = far[np.arange(n), j]
             a += (s[np.arange(n), j] / np.maximum(m, .5)[:, None]) * ((m < 34) * 13)[:, None]
-            for i in np.nonzero(m < 2.4)[0][:4]:
-                w.eat(w.food[j[i]] if j[i] < len(w.food) else None)
+            # Indices refer to the original flakes. Two mouths may reach the same one.
+            for index in sorted(set(j[m < 2.4][:4]), reverse=True):
+                w.eat(w.food[index])
         self.v += a * dt * 2.2
         self.v[:, 1] *= 1 - min(1, dt * 1.6)
         sp = np.hypot(self.v[:, 0], self.v[:, 1])
@@ -122,6 +158,8 @@ class School:
 
     def draw(self, c):
         w = self.w
+        if not len(self):
+            return
         clip = w.lay.water
         # A blue streak above the red tail. Keep the one-row fish when they
         # spell: the dots of a letter can be just one line apart.
@@ -134,6 +172,7 @@ class School:
                 turns = S.EMBER_TURN
         glow = 1.25 if self.seats is not None else self.glow
         glint = glow * (.94 + .14 * np.cos(self.phase * .7 + self.p[:, 0] * .17))
+        poses = []
         for i in range(len(self.p)):
             f = frames[int(self.phase[i]) % len(frames)]
             facing = self.turn[i] if turns else self.face[i]
@@ -141,8 +180,18 @@ class School:
                 f = turns[2 if abs(facing) < .22 else 1 if abs(facing) < .52 else 0]
             if facing * w.backwards < 0:
                 f = f.flip()
-            c.stamp(f, self.p[i, 0] - f.w / 2, self.p[i, 1] - f.h + 1, w.light.tint,
-                    clip, 1 if self.seats is not None else w.others, glint[i])
+            poses.append(f)
+        # These sprites all have transparent backgrounds. Light and clip a
+        # whole shoal in one pass, retaining drawing order where fish cross.
+        x = np.rint(self.p[:, 0] - np.array([f.w for f in poses]) * .5).astype(int)
+        y = np.rint(self.p[:, 1] - [f.h for f in poses] + 1).astype(int)
+        owner = np.repeat(np.arange(len(poses)), [len(f.ch) for f in poses])
+        xs = x[owner] + np.concatenate([f.dx for f in poses])
+        ys = y[owner] + np.concatenate([f.dy for f in poses])
+        glowing = np.concatenate([f.glow for f in poses])
+        light = np.maximum(w.light.tint, (glint.astype(np.float32)[owner] * glowing)[:, None])
+        c.cells(xs, ys, np.concatenate([f.ch for f in poses]),
+                np.concatenate([f.fg for f in poses]) * light, clip)
 
 
 class Fish:
@@ -153,8 +202,7 @@ class Fish:
         self.h, self.wide = kind.height, kind.w - 2
         r, lay = w.rng, w.lay
         a, b = pane or (lay.x0, lay.x1)
-        self.x, self.y = r.uniform(max(a, lay.x0) + 12, max(a + 13, min(b, lay.x1) - 12)), 0.0
-        self.y = self._level()
+        self.x, self.y = self._destination(a, b, spawning=True)
         self.vx, self.vy = r.choice((-1, 1)) * speed, 0.0
         self.face = 1 if self.vx > 0 else -1
         self.goal, self.until, self.phase = (self.x, self.y), 0.0, r.random() * 9
@@ -169,8 +217,26 @@ class Fish:
 
     def _level(self):
         lay = self.w.lay
-        lo, hi = lay.surface + 1 + self.h / 2, lay.bottom - lay.sand - self.h / 2 + .5
+        lo, hi = lay.surface + self.w.tank.level + 1 + self.h / 2, lay.bottom - lay.sand - self.h / 2 + .5
         return lo + max(0, hi - lo) * self.w.rng.uniform(*self.band)
+
+    def _destination(self, a, b, spawning=False):
+        """Pick a clear patch of water, or the least crowded spot in a small tank."""
+        others = [f for f in self.w.fish if f is not self]
+        margin = min((b - a) / 2, self.wide / 2 + 3)
+        best = -1
+        for _ in range(16 if spawning else 6):
+            x, y = self.w.rng.uniform(a + margin, b - margin), self._level()
+            space = math.inf
+            for f in others:
+                fx, fy = (f.x, f.y) if spawning else f.goal
+                space = min(space, max(abs(x - fx) / ((self.wide + f.wide) / 2 + 5),
+                                       abs(y - fy) / ((self.h + f.h) / 2 + 2)))
+            if space > best:
+                best, goal = space, (x, y)
+                if best >= 1.2:
+                    break
+        return goal
 
     def step(self, dt):
         w, lay, r = self.w, self.w.lay, self.w.rng
@@ -194,9 +260,9 @@ class Fish:
                 # Hover and look through the glass, braking with the side fins.
                 inspect = 1.
             elif self.pause_until or w.t > self.until or arrived:
-                a, b = lay.x0 + self.wide / 2 + 2, lay.x1 - self.wide / 2 - 2
-                span = 90 if len(lay.panes) > 1 else 200
-                self.goal = (min(max(self.x + r.uniform(-span, span), a), max(a, b)), self._level())
+                # Sample inside the glass. Clamping a long swim to the nearest
+                # wall used to send several fish to exactly the same spot.
+                self.goal = self._destination(max(lay.x0, self.x - 110), min(lay.x1, self.x + 110))
                 self.until = w.t + r.uniform(6, 22)
                 if self.pause_until:
                     self.face = 1 if self.goal[0] >= self.x else -1
@@ -216,14 +282,14 @@ class Fish:
                 want += sx / far * (rad - far) * force * .5
                 self.vy += sy / far * (rad - far) * force * dt * .5
         if not self.held and self.costume is None:
-            for f in w.swimmers:                               # room for the others
+            for f in w.obstacles:                              # room for the others
                 if f is not self:
                     ax, ay = self.x - f.x, self.y - f.y
-                    nx, ny = (self.wide + f.wide) / 2 + 3, (self.h + f.h) / 2 + 1
+                    nx, ny = (self.wide + f.wide) / 2 + 8, (self.h + f.h) / 2 + 3
                     if abs(ax) < nx and abs(ay) < ny:
                         k = min(1 - abs(ax) / nx, 1 - abs(ay) / ny)
-                        want += math.copysign(k * 3, ax)
-                        self.vy += math.copysign(k * 5, ay) * dt
+                        want += math.copysign(k * 5, ax)
+                        self.vy += math.copysign(k * 8, ay) * dt
         self.vx += (want - self.vx) * min(1, dt * (1.4 + hurry))
         self.vy += (max(-lim * .4, min(lim * .4, dy * .5)) - self.vy) * min(1, dt * 1.5)
         forward = self.turn * math.copysign(1, self.vx)
@@ -270,8 +336,8 @@ def draw_fish(w, c, k, x, y, phase, turn, tail_turn, pitch, effort):
     # Transparent fin edges pick up very little of the reflected light.
     beams = w.tank.shafts[np.clip(y + f.dy, 0, c.h - 1), np.clip(x + f.dx, 0, c.w - 1)]
     tint = np.maximum(w.light.tint, .5) * (1 + .18 * beams * f.solid)[:, None]
-    c.stamp(f, x, y, tint, w.lay.water, w.others)
-    if w.hats and w.others > .9 and abs(way) > .5:
+    c.stamp(f, x, y, tint, w.lay.water)
+    if w.hats and abs(way) > .5:
         # Santa hats, in season
         col = round((k.w - 1) / 2 + dx / 4 + (k.mid - k.hat) * k.length / 4 * way)
         near = np.abs(f.dx - col) <= 1
@@ -449,13 +515,16 @@ class Bubbles:
 
     def __init__(self, w):
         self.w = w
-        self.b = np.zeros((0, 4))          # x, y, speed, phase
+        self._buffer = np.empty((700, 4))  # x, y, speed, phase
+        self.b = self._buffer[:0]
         self.mark: list = []               # bubbles that carry a character: [x, y, char, colour]
 
     def add(self, x, y, speed=None):
-        if len(self.b) < 700:
+        n = len(self.b)
+        if n < len(self._buffer):
             r = self.w.nprng
-            self.b = np.vstack([self.b, (x, y, speed or r.uniform(3.4, 7), r.uniform(0, 6))])
+            self._buffer[n] = x, y, speed or r.uniform(3.4, 7), r.uniform(0, 6)
+            self.b = self._buffer[:n + 1]
 
     def letter(self, x, y, ch, colour=P.CYANSOFT, speed=3.0):
         self.mark.append([x, y, ch, colour, speed])
@@ -464,7 +533,11 @@ class Bubbles:
         top = self.w.lay.surface + self.w.tank.level + .5
         if len(self.b):
             self.b[:, 1] -= self.b[:, 2] * dt
-            self.b = self.b[self.b[:, 1] > top]
+            keep = self.b[:, 1] > top
+            if not keep.all():
+                live = self.b[keep]
+                self.b = self._buffer[:len(live)]
+                self.b[:] = live
         for m in self.mark:
             m[1] -= m[4] * dt
         self.mark = [m for m in self.mark if m[1] > top]

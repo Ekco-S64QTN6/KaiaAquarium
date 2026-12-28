@@ -14,7 +14,7 @@ import numpy as np
 from . import palette as P
 from . import sprites as S
 from . import voice
-from .fishes import KOI, PHASES, gourami, koi
+from .fishes import KOI, gourami, koi
 from .life import Shrimp
 from .species import SPECIES
 
@@ -101,13 +101,17 @@ class Director:
     def on_stage(self):
         return any(e.stage for e, _ in self.running)
 
-    def can(self, e: Egg) -> bool:
+    def can(self, e: Egg, requested=False) -> bool:
         w = self.w
-        return (w.stocked or e.dry) and e.on is None and not (e.stage and self.on_stage()) and (e.when is None or bool(e.when(w)))
+        if not (w.stocked or e.dry) or (e.stage and self.on_stage()):
+            return False
+        if not requested and (e.on or e.id == "feeding"):
+            return False
+        return e.when is None or bool(e.when(w))
 
     def start(self, id: str) -> bool:
         e = EGGS.get(id)
-        if not e or any(r[0] is e for r in self.running):
+        if not e or not self.can(e, requested=True) or any(r[0] is e for r in self.running):
             return False
         self.running.append((e, e.run(self.w)))
         self.recent = (self.recent + [id])[-16:]
@@ -128,10 +132,8 @@ class Director:
         n = w.now()
         stamp = f"{n.tm_yday}:{n.tm_hour}:{n.tm_min}"
         for e in EGGS.values():                         # the ones that keep an appointment
-            if e.on and e.on(n) and self.done_at.get(e.id) != stamp and (w.stocked or e.dry) and (e.when is None or e.when(w)):
-                if not (e.stage and self.on_stage()):
-                    self.done_at[e.id] = stamp
-                    self.start(e.id)
+            if e.on and e.on(n) and self.done_at.get(e.id) != stamp and self.start(e.id):
+                self.done_at[e.id] = stamp
         if w.stocked and w.t > self.feed_at and not self.on_stage():
             self.feed_at = w.t + w.rng.uniform(200, 380)
             self.start("feeding")
@@ -204,25 +206,42 @@ def spelled(text):
 def formation(w, shape, secs=9.0, py=2, move=None, px=None):
     """The shoal takes its places, holds them, and lets go."""
     s = w.neons
+    if not s:
+        return
     wide = max(map(len, shape))
     px = px or min(7, max(6, (w.tank_width() - 10) // wide))
     a, b = w.lay.pane_of(s.p[:, 0].mean())
     cx = (max(a, w.lay.x0) + min(b, w.lay.x1)) / 2
     cy = w.lay.surface + (w.lay.bottom - w.lay.sand - w.lay.surface) * .42
     base = seats(shape, cx, cy, px, py)
-    order = np.argsort(s.p[:, 0])                          # whoever is nearest that side sits on that side
-    s.p, s.v, s.phase, s.face = s.p[order], s.v[order], s.phase[order], s.face[order]
     base = base[np.argsort(base[:, 0], kind="stable")]
+    # Share the outline evenly. Bubbles complete the lettering without
+    # needing a permanent school of sixty fish or conjuring extras mid-swim.
+    occupied = np.linspace(0, len(base) - 1, min(len(s), len(base)), dtype=int)
+    bubbles = np.delete(base, occupied, axis=0)
+    spots = np.empty((len(occupied), 2))
+    spots[np.argsort(s.p[:len(occupied), 0])] = base[occupied]
     t0 = w.t
+
+    def draw(c):
+        t = w.t - t0
+        fade = min(1, (t - 2) / 2, (secs + 5 - t) / 1.5)
+        if fade <= 0:
+            return
+        for i, (x, y) in enumerate(bubbles + offset):
+            c.text(round(x) - 2, round(y), "°oO°" if (i + int(t * 2)) % 2 else "°Oo°",
+                   P.CYAN, alpha=fade, clip=w.lay.water)
+
+    w.overlays.append(draw)
     try:
         while w.t - t0 < secs + 5:
             u = max(0, w.t - t0 - 5)
-            s.seats = base + (move(u) if move else (0, 0))
-            w.others = max(.16, 1 - .4 * max(0, w.t - t0 - 1.5)) if w.t - t0 < secs + 3 else min(1, w.others + w.dt * .6)
+            offset = move(u) if move else (0, 0)
+            s.seats = spots + offset
             yield
     finally:
-        s.seats, w.others = None, 1.0
-    s.until = 0
+        s.seats, s.until = None, 0
+        w.overlays.remove(draw)
 
 
 def ebb(w, rows=4):
@@ -242,13 +261,13 @@ def refill(w):
         yield
 
 
-def can_form(shape_n):
-    return lambda w: w.big and w.neons is not None and len(w.neons) >= shape_n and w.neons.seats is None
+def can_form(w):
+    return w.big and w.neons is not None and w.neons.seats is None
 
 
 # ---------------------------------------------------------------- feeding, and the calendar
 
-@egg("feeding", "Dinner", "it falls from the sky", when=lambda w: False)
+@egg("feeding", "Dinner", "it falls from the sky")
 def feeding(w):
     x = middle(w) + w.rng.randint(-25, 25)
     lay = w.lay
@@ -270,13 +289,13 @@ def feeding(w):
         yield
 
 
-@egg("clock", "Punctual tetras", "on the hour, look up", stage=True, when=can_form(40), on=lambda n: n.tm_min == 0)
+@egg("clock", "Punctual tetras", "on the hour, look up", stage=True, when=can_form, on=lambda n: n.tm_min == 0)
 def clock(w):
     n = w.now()
     yield from formation(w, spelled(f"{n.tm_hour}:00"), 14)
 
 
-@egg("leet", "The old spelling", "a time only some people notice", stage=True, when=can_form(34), on=lambda n: (n.tm_hour, n.tm_min) == (13, 37))
+@egg("leet", "The old spelling", "a time only some people notice", stage=True, when=can_form, on=lambda n: (n.tm_hour, n.tm_min) == (13, 37))
 def leet(w):
     w.say("they learned that on a bbs.")
     yield from formation(w, spelled("1337"), 14)
@@ -322,13 +341,13 @@ def xmas(w):
     w.overlays.remove(snow)
 
 
-@egg("newyear", "Outside, for once", "once a year", on=lambda n: ((n.tm_mon, n.tm_mday) in ((12, 31), (1, 1)) and n.tm_min % 10 == 0), dry=True)
+@egg("newyear", "Outside, for once", "once a year", stage=True, on=lambda n: ((n.tm_mon, n.tm_mday) in ((12, 31), (1, 1)) and n.tm_min % 10 == 0), dry=True)
 def newyear(w):
     r, room = w.rng, w.room
     n = w.now()
     if not w.lay.room:                                     # no window to see it through: they do it themselves
         year = str(n.tm_year + (n.tm_mon == 12))
-        show = formation(w, spelled(year), 24) if can_form(34)(w) else wait(w, 24)
+        show = formation(w, spelled(year), 24) if can_form(w) else wait(w, 24)
         for _ in show:
             if r.random() < w.dt * 1.2:
                 w.burst(r.uniform(w.lay.x0 + 8, w.lay.x1 - 8), r.uniform(w.lay.surface + 6, w.lay.bottom - w.lay.sand - 4), 26, 5)
@@ -359,31 +378,31 @@ def fools(w):
 
 # ---------------------------------------------------------------- they can spell
 
-@egg("signature", "Signed", "the shoal knows one word", stage=True, weight=3, when=can_form(39))
+@egg("signature", "Signed", "the shoal knows one word", stage=True, weight=3, when=can_form)
 def signature(w):
     w.say("i didn't teach them that.")
     yield from formation(w, spelled("KAIA"), 11)
 
 
-@egg("heart", "Sentimental", "don't make it weird", stage=True, weight=2, when=can_form(30))
+@egg("heart", "Sentimental", "don't make it weird", stage=True, weight=2, when=can_form)
 def heart(w):
     yield from formation(w, HEART.split(), 8)
     w.say("we're not going to talk about it.")
 
 
-@egg("invader", "Wave one", "left, right, down a row", stage=True, weight=2, when=can_form(44))
+@egg("invader", "Wave one", "left, right, down a row", stage=True, weight=2, when=can_form)
 def invader(w):
     yield from formation(w, INVADER.split(), 13, 2, lambda u: ((int(u * 1.5) % 8 - 4) * 2 if int(u * 1.5) // 8 % 2 == 0 else (4 - int(u * 1.5) % 8) * 2, int(u * 1.5) // 8))
 
 
-@egg("bigfish", "Always a bigger fish", "it's made of the small ones", stage=True, weight=2, when=can_form(44))
+@egg("bigfish", "Always a bigger fish", "it's made of the small ones", stage=True, weight=2, when=can_form)
 def bigfish(w):
-    a, b = w.lay.x0, w.lay.x1
+    travel = min(40, max(0, w.tank_width() / 2 - 38))
     w.say("strength in numbers. unix philosophy, basically.")
     for f in w.fish:
         if f.name == "puffer":
             w.scare(f.x, f.y, 30, 4, 6)
-    yield from formation(w, BIGFISH.split(), 11, 2, lambda u: (min(40, u * 6) * (1 if w.neons.p[:, 0].mean() < (a + b) / 2 + 60 else 1), math.sin(u) * 1.2), 6)
+    yield from formation(w, BIGFISH.split(), 11, 2, lambda u: (min(travel, u * 6), math.sin(u) * 1.2), 6)
 
 
 # ---------------------------------------------------------------- Pixel
@@ -1049,10 +1068,18 @@ def bottle(w):
 @egg("hook", "Gone fishing", "level 3, no bait", weight=2.5, when=deep)
 def hook(w):
     lay = w.lay
-    x = middle(w) + w.rng.randint(-30, 30)
+    margin = min(30, w.tank_width() // 2 - 24)
+    x = middle(w) + w.rng.randint(-margin, margin)
     s = {"y": lay.top, "got": False}
     deep_y = lay.bottom - lay.sand - 5
     boot = w.rng.random() < .8
+    curious = []
+
+    def release():
+        for f, spot in curious:
+            if f.held is spot:
+                f.held = None
+        curious.clear()
 
     def line(c):
         for y in range(lay.top, int(s["y"])):
@@ -1065,11 +1092,16 @@ def hook(w):
         while s["y"] < deep_y:
             s["y"] += w.dt * 7
             yield
-        for f in w.fish[:2]:
-            f.held = (x + 10, s["y"])
+        # One nose on either side of the hook. Leave any fish already busy
+        # with another scene alone.
+        for side in (-1, 1):
+            nearby = [f for f in w.fish if f.held is None and 0 < (f.x - x) * side < 60]
+            if nearby:
+                f = min(nearby, key=lambda f: abs(f.x - x))
+                f.held = (x + side * (f.wide / 2 + 3), s["y"])
+                curious.append((f, f.held))
         yield from wait(w, 6)
-        for f in w.fish[:2]:
-            f.held = None
+        release()
         s["got"] = boot
         w.pop(x + 4, s["y"] - 6, ["!rpg fish", "> you caught: a boot (common)"] if boot else ["!rpg fish", "> it took the bait"], 5, P.AMBER)
         while s["y"] > lay.top - 5:
@@ -1077,8 +1109,7 @@ def hook(w):
             yield
     finally:
         w.overlays.remove(line)
-        for f in w.fish:
-            f.held = None
+        release()
 
 
 @egg("knight", "Roll for initiative", "very small, very brave", stage=True, weight=2.5, when=deep)
@@ -1179,37 +1210,26 @@ def seahorse(w):
     yield from until_gone(a)
 
 
-def golden(k):
-    fish = gourami(15 * k, "ffcf3a", "fff2a8", ("ffb52e", "ffe66b"))
-    return [fish.picture(i / PHASES) for i in range(PHASES)]
-
-
 @egg("koi", "Wrong pond", "seen from above, somehow", weight=3, stage=True, when=lambda w: w.big)
 def ponds(w):
     lay, r = w.lay, w.rng
-    x, way = middle(w), r.choice((-1, 1))
+    way = r.choice((-1, 1))
     out = []
     w.say(r.choice(("those are koi. i don't have koi.", "somebody left the pond gate open.", "wrong tank. wrong angle. let them through.")), 6)
-    try:
-        for i, (ground, patches) in enumerate(r.sample(KOI, 3)):
-            fish = koi(34 - 4 * i, ground, patches)
-            y = lay.surface + 2 + (lay.bottom - lay.surface - fish.h - 4) * (.12 + .38 * i)
-            a = w.add([fish.picture(k / PHASES) for k in range(PHASES)], x - way * (72 + 26 * i) - fish.w / 2,
-                      y, vx=way * (9 - i), z="front", fps=PHASES * 11 / 12, bob=.6)
-            a.leaves = False
-            out.append(a)
-        while any((a.x + a.width / 2 - x) * way < 95 for a in out):
-            w.others = max(.3, w.others - w.dt * .5)
-            yield
-    finally:
-        for a in out:
-            a.alive = False
-        w.others = 1.0
+    for i, (ground, patches) in enumerate(r.sample(KOI, 3)):
+        fish = koi(34 - 4 * i, ground, patches)
+        speed = max(9 - i, (lay.x1 - lay.x0 + fish.w + 26 * i) / 32)
+        a = w.cross(fish, speed, .12 + .38 * i, z="front", way=way, fps=11 / 12)
+        a.x -= way * 26 * i
+        out.append(a)
+        yield
+    yield from until_gone(*out)
 
 
 @egg("wanda", "Wanda", "ask her anything", weight=2.5, when=deep)
 def wanda(w):
-    a = w.cross(golden(1.1 if w.big else .7), 6, .35, fps=PHASES * .75)
+    fish = gourami(15 * (1.1 if w.big else .7), "ffcf3a", "fff2a8", ("ffb52e", "ffe66b"))
+    a = w.cross(fish, 6, .35, fps=.75)
     yield from wait(w, 4)
     w.pop(lambda: (a.x + 8, a.y - 4), None, ["$ fortune", w.rng.choice(voice.FORTUNES)], 9, P.YELLOW)
     yield from until_gone(a)
@@ -1325,7 +1345,7 @@ def doom(w):
 
 # ---------------------------------------------------------- from the other tanks
 
-def vignette(w, duration, draw, dim=1.):
+def vignette(w, duration, draw):
     """Temporary foreground animation. Advance on the tank clock, even in a headless capture."""
     start = w.t
 
@@ -1334,14 +1354,9 @@ def vignette(w, duration, draw, dim=1.):
 
     w.overlays.append(paint)
     try:
-        while w.t - start < duration:
-            if dim < 1:
-                w.others = 1 - (1 - dim) * min(1, w.t - start, duration - (w.t - start))
-            yield
+        yield from wait(w, duration)
     finally:
         w.overlays.remove(paint)
-        if dim < 1:
-            w.others = 1.
 
 
 @egg("nest", "Open house", "he puts the roof on first", stage=True, when=big)
@@ -1400,7 +1415,7 @@ def mirror(w):
         if 4.35 < t < 5.7:
             c.text(x + 1 + k.w // 2, mid - k.h // 2, "?", P.YELLOW, clip=lay.water)
 
-    yield from vignette(w, 10, draw, .24)
+    yield from vignette(w, 10, draw)
 
 
 @egg("fryday", "Plus twelve", "she brought the kids", when=deep, stage=True)
@@ -1426,7 +1441,7 @@ def fryday(w):
             c.stamp(fry if direction > 0 else fry.flip(), x - direction * lag + math.sin(i + t * 4),
                     cy, (1.45, 1.27, .7), lay.water)
 
-    yield from vignette(w, duration, draw, .44)
+    yield from vignette(w, duration, draw)
 
 
 @egg("duel", "En garde", "business ends pointing inwards", stage=True, when=deep)
@@ -1453,7 +1468,7 @@ def duel(w):
                 c.text(round(cx + r * math.cos(a)), round(cy + k.height * .25 + r * math.sin(a) / 2),
                        "+*"[i % 2], P.YELLOW, clip=lay.water)
 
-    yield from vignette(w, 10, draw, .26)
+    yield from vignette(w, 10, draw)
 
 
 @egg("warp", "Port forwarding", "two holes in the water", stage=True, when=deep)
@@ -1481,7 +1496,7 @@ def warp(w):
                 c.text(round(gate + dx), round(y + dy), "*" if hot else ":", P.WHITE if hot else colour,
                        clip=lay.water)
 
-    yield from vignette(w, 12, draw, .34)
+    yield from vignette(w, 12, draw)
 
 
 @egg("orbit", "Binary system", "the tetras have two suns", stage=True, when=big)
@@ -1513,10 +1528,9 @@ def orbit(w):
             t = w.t - start
             a = angle + t * .38
             s.seats = np.column_stack((cx + 2 * rx * np.cos(a), cy + ry * np.sin(2 * a)))
-            w.others = 1 - .84 * min(1, t / 3, (16 - t) / 2)
             yield
     finally:
-        s.seats, s.until, w.others = None, 0, 1.
+        s.seats, s.until = None, 0
         w.overlays.remove(draw)
 
 

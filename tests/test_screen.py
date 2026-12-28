@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 
 from aquarium.screen import SPACE, Canvas, Painter
+from aquarium.sprites import NEON
 from aquarium.world import World
 
 CODE = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[(3|4)8;2;(\d+);(\d+);(\d+)m|\x1b\[\?2026[hl]|(.)", re.S)
@@ -50,11 +51,17 @@ class Painting(unittest.TestCase):
         c.text(2, 2, "hello", (255, 255, 255))
         p.frame(c)
         self.assertEqual(p.sent, 100)
-        p.frame(c)
+        self.assertEqual(p.frame(c), b"")
         self.assertEqual(p.sent, 0)
         c.text(2, 2, "jello", (255, 255, 255))
         p.frame(c)
         self.assertEqual(p.sent, 1)
+
+    def test_transparent_sprites_leave_the_fish_behind_them_intact(self):
+        c = Canvas(20, 5)
+        c.text(0, 2, "******", (255, 255, 255))
+        c.stamp(NEON[0], 0, 2, alpha=0)
+        self.assertTrue((c.ch[2, :6] == ord("*")).all())
 
     def test_drawing_off_the_edge_is_cut_not_an_error(self):
         c = Canvas(10, 3)

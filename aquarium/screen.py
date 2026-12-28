@@ -62,6 +62,8 @@ class Canvas:
 
     def stamp(self, sp, x, y, tint=(1.0, 1.0, 1.0), clip=None, alpha=1.0, glow=1.0):
         """Draw a sprite with its top left corner at x, y, lit by `tint`. What glows ignores the dark."""
+        if alpha <= 0:
+            return
         t = np.asarray(tint, np.float32)
         lit = np.where(sp.glow[:, None], np.maximum(t, glow), t)
         self.cells(sp.dx + int(round(x)), sp.dy + int(round(y)), sp.ch, sp.fg * lit, clip,
@@ -95,7 +97,9 @@ class Painter:
             ys, xs = np.nonzero((ch != p[0]) | (fg != p[1]) | (bg != p[2]))
         self.prev = (ch.copy(), fg, bg)
         self.sent = len(xs)
-        out, add = [], None
+        if not self.sent:
+            return b""
+        out = []
         add = out.append
         F, B = self._fg, self._bg
         cy = cx = cf = cb = -1
@@ -144,8 +148,10 @@ class Terminal:
         return self
 
     def __exit__(self, *_):
-        self.write(b"\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
-        self.t.tcsetattr(self.fd, self.t.TCSANOW, self.old)
+        try:
+            self.write(b"\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
+        finally:
+            self.t.tcsetattr(self.fd, self.t.TCSANOW, self.old)
 
     def write(self, b: bytes):
         v = memoryview(b)

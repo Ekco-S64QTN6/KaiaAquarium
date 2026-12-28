@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import random
 import time
+from typing import NamedTuple
 
 import numpy as np
 
@@ -11,7 +12,7 @@ from . import palette as P
 from . import sprites as S
 from . import voice
 from .eggs import Director
-from .fishes import shelf
+from .fishes import Kind, shelf
 from .life import Bubbles, Fish, Flake, Loach, School, Shrimp, Snail
 from .room import Machine, Room
 from .tank import Layout, Light, Tank
@@ -29,6 +30,14 @@ def season(now: time.struct_time) -> str:
     if (m, d) == (4, 1):
         return "fools"
     return ""
+
+
+class Footprint(NamedTuple):
+    """The centre and size of a passing fish or a shoal in formation."""
+    x: float
+    y: float
+    wide: float
+    h: float
 
 
 class Actor:
@@ -57,9 +66,16 @@ class Actor:
             self.alive = False
 
     def draw(self, c):
-        f = self.frames[int(self.t * self.fps) % len(self.frames)]
-        if self.face < 0:
-            f = f.flip()
+        if isinstance(self.frames[0], Kind):
+            # For a procedural fish, fps counts beats of the tail. Render only
+            # the current pose instead of blocking a frame to bake a whole cycle.
+            if self.x + self.width <= self.w.lay.x0 or self.x >= self.w.lay.x1:
+                return
+            f = self.frames[0].picture(self.t * self.fps, self.face)
+        else:
+            f = self.frames[int(self.t * self.fps) % len(self.frames)]
+            if self.face < 0:
+                f = f.flip()
         y = self.y + math.sin(self.t * 1.3) * self.bob
         c.stamp(f, self.x, y, self.w.light.tint if self.lit is None else self.lit, self.clip or self.w.lay.water, self.alpha, self.glow)
 
@@ -86,6 +102,7 @@ class World:
         self.snails: list[Snail] = []
         self.food: list[Flake] = []
         self.actors: list[Actor] = []
+        self._passing: list[Footprint] = []
         self.scares: list = []
         self._scares: list = []
         self.overlays: list = []        # drawn over the water: f(canvas)
@@ -95,7 +112,6 @@ class World:
         self.pace, self.gust, self.backwards, self.hats = 1.0, 0.0, 1, self.season == "xmas"
         self.roll = 0.0                 # the tank turned over, in radians
         self.hidden = False             # nobody in
-        self.others = 1.0               # how plainly the rest are seen while the shoal spells
         self.levels = None              # what the music is doing, 0 to 1 for each band
         self.fast = 1.0
         self.load = load or (lambda: 0.0)
@@ -129,33 +145,45 @@ class World:
             return
         lay = self.lay
         deep = lay.bottom - lay.surface
-        self.kinds = kinds = shelf(min(1.15, max(.5, deep / 34)), self.visitors.resident)
+        scale = max(.5, min(1.15, deep / 34, self.tank_width() / 125))
+        self.kinds = kinds = shelf(scale, self.visitors.resident)
+        shared = len(lay.panes) > 1
         for i, (a, b) in enumerate(lay.panes):
-            wide = min(b, lay.x1) - max(a, lay.x0)
             pane = (max(a, lay.x0), min(b, lay.x1))
-            n = 48 if wide >= 100 and deep >= 26 else max(5, min(30, wide * deep // 130))
-            self.schools.append(School(self, S.NEON, n if i == 0 else n * 3 // 4, pane))
+            wide = pane[1] - pane[0]
+            if wide < 8 or deep <= lay.sand + 2:
+                continue
+            area = wide * (deep - lay.sand)
+            # A neighbouring shoal can cross the seam. Leave space for it and
+            # for a visitor, even on very wide or unusually tall displays.
+            n = max(4, min(24, round(math.sqrt(area) / 4)))
+            if shared:
+                n = max(4, round(n * .75))
+            self.schools.append(School(self, S.NEON, n, pane))
             if wide >= 60 and deep >= 14:
-                self.schools.append(School(self, S.EMBER, max(5, wide // 13), pane, 6.5, (.45, .95), .8))
-            if wide >= 100 and i % 2 == 0:
-                self.schools.append(School(self, S.FRY, 9, pane, 5.5, (.02, .3), .6))
-            r, big = self.rng, deep >= 26 and wide >= 100
-            new = lambda name, k, speed, band, z=1, flap=.5: self.fish.append(
-                Fish(self, name, kinds[name][k % len(kinds[name])], speed, band, z, flap, pane))
-            if big:
-                new("angel", i, 2.2, (.1, .7), 1, .4)
-                new("betta" if i % 2 == 0 else "angel", i if i % 2 == 0 else i + 1, 1.9, (.05, .5), 0, .4)
-            if deep >= 14:
-                first = r.randrange(2)
-                for k in range(2 if wide >= 100 else 1):
-                    new("gourami", first + k, 2.6, (.2, .75), 1 - k, .6)
+                self.schools.append(School(self, S.EMBER, max(4, n * 3 // 10), pane, 6.5, (.45, .95), .8))
+            roomy = wide >= 130 and deep >= 30 and area >= 4800
+            if roomy and i == 0:
+                self.schools.append(School(self, S.FRY, 5, pane, 5.5, (.02, .3), .6))
+
+            def new(name, speed, band, flap, z=1):
+                kind = kinds[name][i % len(kinds[name])]
+                self.fish.append(Fish(self, name, kind, speed, band, z, flap, pane))
+
+            if wide >= 100 and deep >= 26:
+                if i == 0:
+                    new("betta", 1.9, (.05, .5), .4, 0)
+                if i or roomy:
+                    new("angel", 2.2, (.1, .7), .4)
+            if wide >= 48 and deep >= 14:
+                if roomy or (not self.big and (area >= 2200 or i < len(lay.panes) - 1)):
+                    new("gourami", 2.6, (.2, .75), .6)
                 if i == len(lay.panes) - 1:
-                    new("puffer", 0, 2.4, (.3, .9), 1, .9)
-            if deep >= 10:
-                for k in range(max(1, min(2, wide // 60))):
-                    new("cory", i + k, 3.6, (.97, 1), 1, .8)
+                    new("puffer", 2.4, (.3, .9), .9)
+            if wide >= 30 and deep >= 10:
+                new("cory", 3.6, (.97, 1), .8)
             span = max(1, wide - 20)
-            if i == 0:                                     # one of each to a screen is plenty: the fish are the show
+            if i == 0:
                 self.loaches.append(Loach(self, pane[0] + 10 + self.rng.random() * span))
             self.shrimp.append(Shrimp(self, pane[0] + 8 + self.rng.random() * span))
         self.snails = [Snail(self) for _ in range(max(1, min(2, lay.w // 90)))]
@@ -169,6 +197,24 @@ class World:
     def swimmers(self):
         guest = self.visitors.current
         return [*self.fish, guest] if guest else self.fish
+
+    @property
+    def obstacles(self):
+        return [*self.swimmers, *self._passing] if self._passing else self.swimmers
+
+    def _make_room(self):
+        """Steer around the action without dimming fish elsewhere in the tank."""
+        self._passing.clear()
+        for a in self.actors:
+            k = a.frames[0]
+            if isinstance(k, Kind) and a.alive:
+                self._passing.append(Footprint(a.x + k.w / 2, a.y + k.h / 2, k.w, k.height))
+        for school in self.schools:
+            if school.seats is not None:
+                lo, hi = school.seats.min(0), school.seats.max(0)
+                x, y = (lo + hi) / 2
+                width, height = hi - lo
+                self._passing.append(Footprint(x, y, width + 6, height + 1))
 
     def count(self):
         return sum(map(len, self.schools)) + len(self.swimmers) + len(self.loaches)
@@ -266,6 +312,7 @@ class World:
         self.eggs.step(dt)
         if not self.hidden:
             self.visitors.step(dt)
+            self._make_room()
             for group in (self.schools, self.fish, self.loaches, self.shrimp):
                 for one in group:
                     one.step(dt)
@@ -335,7 +382,13 @@ class World:
             c.text(x - 1, tank.floor_at(x) - 1, "(#)", P.scale(P.DIM, float(self.light.tint.mean())), clip=lay.water)
         self._actors(c, "back")
         if not self.hidden:
-            for group in (self.schools, [f for f in fish if f.z], self.loaches, self.shrimp):
+            for school in self.schools:
+                if school.seats is None:
+                    school.draw(c)
+            for f in fish:
+                if f.z:
+                    f.draw(c)
+            for group in (self.loaches, self.shrimp):
                 for one in group:
                     one.draw(c)
             self.visitors.draw(c)
@@ -348,6 +401,11 @@ class World:
         for s in self.snails:
             s.draw(c)
         self._actors(c, "front")
+        if not self.hidden:
+            # Let the letters pass in front of the scenery and the other fish.
+            for school in self.schools:
+                if school.seats is not None:
+                    school.draw(c)
         for f in list(self.overlays):
             f(c)
         self._pops(c)

@@ -11,6 +11,8 @@ from . import palette as P
 
 _MIRROR = str.maketrans("<>()[]{}/\\`'bdpq╱╲┌┐└┘╭╮╰╯", "><)(][}{\\/'`dbqp╲╱┐┌┘└╮╭╯╰")
 
+_MIRRORED = np.array([_MIRROR.get(i, i) for i in range(max(_MIRROR) + 1)], np.uint32)
+
 # key: (colour, how much of it fills the body, or the fill itself, glows in the dark)
 KEYS = {
     "w": (P.WHITE, .22, False), "s": (P.rgb("c3d6d2"), .42, False), "d": (P.rgb("7f9a97"), .22, False),
@@ -68,7 +70,10 @@ class Sprite:
             s = object.__new__(Sprite)
             s.w, s.h, s.dy, s.fg, s.fill, s.glow, s.filled, s.solid = self.w, self.h, self.dy, self.fg, self.fill, self.glow, self.filled, self.solid
             s.dx = self.w - 1 - self.dx
-            s.ch = np.array([ord(chr(c).translate(_MIRROR)) for c in self.ch], np.uint32)
+            if self.ch.max(initial=0) < len(_MIRRORED):
+                s.ch = _MIRRORED[self.ch]
+            else:
+                s.ch = np.array([_MIRROR.get(int(c), c) for c in self.ch], np.uint32)
             s._flip = self
             self._flip = s
         return self._flip

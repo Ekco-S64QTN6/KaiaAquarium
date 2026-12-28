@@ -102,20 +102,26 @@ class Plants:
 
     def bake(self):
         a = np.array(self.rows, np.float32).reshape(-1, 9)
-        self.x, self.y, self.flex, self.phase, self.z = a[:, 0], a[:, 1].astype(int), a[:, 6], a[:, 7], a[:, 8]
-        self.ch, self.fg = a[:, 2].astype(np.uint32), a[:, 3:6]
+        self.layers = {}
+        for front in (False, True):
+            cells = a[(a[:, 8] > .5) == front]
+            x, y, ch, flex, phase = cells[:, [0, 1, 2, 6, 7]].T
+            fg = cells[:, 3:6] * (1.12 if front else .92)
+            self.layers[front] = (x, y.astype(int), ch.astype(np.uint32), fg, flex, phase + x * .045 - y * .16)
+        self.rows.clear()
 
     def draw(self, c, t, tint, clip, front: bool, gust: float = 0.0):
-        m = self.z > .5 if front else self.z <= .5
-        if not m.any():
+        x, ys, ch, colour, flex, phase = self.layers[front]
+        if not len(x):
             return
-        lean = np.sin(t * .9 + self.phase + self.x * .045 - self.y * .16) + .5 * np.sin(t * .37 + self.x * .02) + gust
-        xs = np.round(self.x + lean * self.flex).astype(int)[m]
-        ys, fg = self.y[m], self.fg[m] * tint * (1.12 if front else .92)
+        lean = np.sin(t * .9 + phase) + .5 * np.sin(t * .37 + x * .02) + gust
+        xs = np.rint(x + lean * flex).astype(int)
         ok = (xs >= clip[0]) & (xs < clip[2]) & (ys >= clip[1]) & (ys < clip[3])
-        X, Y = xs[ok], ys[ok]
-        shade = c.bg[Y, X] * .72 + fg[ok] * (.2 if front else .13)      # leaves with some body to them
-        c.cells(X, Y, self.ch[m][ok], fg[ok], None, shade)
+        if not ok.all():
+            xs, ys, ch, colour = xs[ok], ys[ok], ch[ok], colour[ok]
+        fg = colour * tint
+        c.bg[ys, xs] = c.bg[ys, xs] * .72 + fg * (.2 if front else .13)
+        c.ch[ys, xs], c.fg[ys, xs] = ch, fg
 
     # -- the three she has
 
@@ -250,11 +256,14 @@ class Tank:
         self.dug: list = []
         self._place(w)
         self.plants.bake()
-        yy, xx = np.mgrid[0:lay.h, 0:lay.w].astype(np.float32)
-        self.yy, self.xx = yy, xx
-        self.depth = np.clip((yy - lay.surface) / max(1, lay.bottom - lay.surface), 0, 1)
-        self.shafts = np.zeros_like(self.depth)
-        self.wavy = np.zeros(lay.w, int)
+        # Water colour varies by row. Only the moving beams need a full grid.
+        rows = np.arange(lay.top, lay.bottom, dtype=np.float32)[:, None]
+        depth = np.clip((rows - lay.surface) / max(1, lay.bottom - lay.surface), 0, 1)
+        self.gradient = depth ** .7
+        self.attenuation = 1 - .85 * depth
+        self.columns = np.arange(lay.x0, lay.x1)
+        self.beam_x = self.columns.astype(np.float32) + (rows - lay.top) * .55
+        self.shafts = np.zeros((lay.h, lay.w), np.float32)
 
     def floor_at(self, x) -> int:
         return int(self.floor[int(min(max(x, self.x0), self.x1 - 1))])
@@ -361,29 +370,29 @@ class Tank:
     def draw_water(self, c, t):
         lay, L = self.lay, self.light
         x0, x1, y0, y1 = lay.x0, lay.x1, lay.top, lay.bottom
-        d = self.depth[y0:y1, x0:x1, None]
         top, bottom = L.top, L.bottom
         if self.algae > .01:
             green = np.float32((26, 92, 30)) * L.tint
             top, bottom = top + (green - top) * self.algae * .8, bottom + (green * .8 - bottom) * self.algae * .75
-        bg = top + (bottom - top) * d ** .7
+        gradient = top + (bottom - top) * self.gradient
         # rays, leaning, slowly crossing one another
-        u = self.xx[y0:y1, x0:x1] + (self.yy[y0:y1, x0:x1] - y0) * .55
+        u = self.beam_x
         r = np.sin(u * .11 + t * .21) + np.sin(u * .047 - t * .13 + 1.7) + .6 * np.sin(u * .23 + t * .34)
-        r = np.clip(r - .7, 0, None) * L.rays * (1 - .85 * d[..., 0]) * (1 - .7 * self.algae)
-        self.shafts[y0:y1, x0:x1] = r
-        bg = bg + r[..., None] * (L.tint * np.float32((13, 24, 22)))
-        c.bg[y0:y1, x0:x1] = bg
+        beams = self.shafts[y0:y1, x0:x1]
+        beams[:] = np.maximum(r - .7, 0) * L.rays * self.attenuation * (1 - .7 * self.algae)
+        bg = c.bg[y0:y1, x0:x1]
+        np.multiply(beams[..., None], L.tint * np.float32((13, 24, 22)), out=bg)
+        bg += gradient[:, None]
         # the surface: a line that rocks, and air above it
         line = lay.surface + int(round(self.level))
-        X = np.arange(x0, x1)
-        w = np.sin(X * .19 + t * 1.3) + .7 * np.sin(X * .083 - t * .9) + .4 * np.sin(X * .41 + t * 2.1)
-        c.bg[y0:line, x0:x1] = P.scale(P.BG, 1.6) + L.top * (.16 if lay.room else .5)
+        X = self.columns
         if not lay.room and line == y0:                        # full to the top: only the light, moving
             rows = np.arange(min(7, y1 - y0))[:, None]
             glow = np.exp(-rows / 2.6) * np.clip(.45 + .3 * np.sin(X * .19 + t * 1.3 - rows * .5) + .25 * np.sin(X * .083 - t * .9), 0, 1)
             c.bg[y0:y0 + len(rows), x0:x1] *= 1 + .34 * glow[..., None]
             return
+        w = np.sin(X * .19 + t * 1.3) + .7 * np.sin(X * .083 - t * .9) + .4 * np.sin(X * .41 + t * 2.1)
+        c.bg[y0:line, x0:x1] = P.scale(P.BG, 1.6) + L.top * (.16 if lay.room else .5)
         if line < y1:
             glint = np.clip(.5 + w * .35, .15, 1.25)[:, None]
             c.fg[line, x0:x1] = (np.float32(P.rgb("bff5ea")) * L.tint) * glint
